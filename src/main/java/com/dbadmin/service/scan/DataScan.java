@@ -283,4 +283,26 @@ public final class DataScan {
             return false;
         }
     }
+
+    /**
+     * A query for every row of {@code column} that holds one of the request's values, matched as the scan matched
+     * them, with the values written in (to open in a script tab and see whole rows).
+     */
+    public static String matchQuery(DbType type, ScanRequest request, TableRef table, ScanColumn column) {
+        String e = expression(type, column);
+        List<String> any = new ArrayList<>();
+        for (String v : request.values()) {
+            String p = predicate(type, e, request.wholeValue(), request.ignoreCase());
+            any.add(p.replace("?", literal(type, param(v, request.wholeValue(), request.ignoreCase()))));
+        }
+        return "-- rows of " + table.displayName() + "." + column.name() + " holding: "
+                + String.join(", ", request.values().stream().map(v -> v.replace("\n", " ")).toList()) + "\n"
+                + "SELECT *\nFROM " + SchemaChange.table(type, table) + "\nWHERE " + String.join("\n   OR ", any) + ";\n";
+    }
+
+    /** A text as an SQL literal: quotes doubled, and on MySQL backslashes too. */
+    private static String literal(DbType type, String s) {
+        String v = type.backslashEscapes() ? s.replace("\\", "\\\\") : s;
+        return "'" + v.replace("'", "''") + "'";
+    }
 }

@@ -210,4 +210,24 @@ class DataScanTest {
         assertTrue(DataScan.isJson(both.values().get(1)));
         assertFalse(DataScan.isJson("\"just text\""));
     }
+
+    /** Open as query: the SELECT finds the same rows the scan counted, values written in safely. */
+    @Test
+    void theQueryForAFindingReturnsItsRows() throws Exception {
+        try (var c = DriverManager.getConnection("jdbc:sqlite:" + tmp.resolve("shop.db")); var st = c.createStatement()) {
+            st.execute("insert into template (body) values ('it''s 50% of_x'), ('it''s 50%Xof_x')");
+        }
+        TableRef template = session.resolveTable(null, "template");
+        ScanColumn body = new ScanColumn("body", "text", ScanColumn.Kind.TEXT);
+        for (boolean ignoreCase : new boolean[]{true, false}) {
+            ScanRequest r = new ScanRequest(List.of("IT'S 50% OF_X".toLowerCase(), "https://cdn/Facebook.png"), false, ignoreCase, List.of(), 30);
+            String sql = DataScan.matchQuery(DbType.SQLITE, r, template, body);
+            assertTrue(sql.contains("FROM \"main\".\"template\"") || sql.contains("FROM \"template\""), sql);
+            var rows = session.execute(sql.substring(sql.indexOf("SELECT")), 100).data().rows();
+            // the 50% row (not the 50%X one: % and _ are only themselves), and the Facebook row
+            assertEquals(2, rows.size(), sql);
+        }
+        assertTrue(DataScan.matchQuery(DbType.MYSQL, new ScanRequest(List.of("C:\\x"), true, false, List.of(), 30), template, body)
+                .contains("'C:\\\\x'"), "MySQL: a backslash is doubled in the literal");
+    }
 }

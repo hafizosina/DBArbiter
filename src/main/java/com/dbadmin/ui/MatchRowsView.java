@@ -31,7 +31,9 @@ class MatchRowsView extends VBox {
     private record Row(List<Object> key, String value) {
     }
 
-    private final Label header = new Label("Double-click a finding to see its rows.");
+    private final Label header = new Label("Click a finding to see its rows.");
+    /** Opens every matching row, all columns, as a query in a script tab. */
+    private final javafx.scene.control.Button openQuery = new javafx.scene.control.Button("Open as query");
     private final TableView<Row> rows = new TableView<>();
     private final CodeArea full = new CodeArea();
     private List<String> values = List.of();
@@ -53,7 +55,13 @@ class MatchRowsView extends VBox {
         split.setOrientation(javafx.geometry.Orientation.VERTICAL);
         split.setDividerPositions(0.6);
         VBox.setVgrow(split, javafx.scene.layout.Priority.ALWAYS);
-        getChildren().addAll(header, split);
+        openQuery.setDisable(true);
+        openQuery.setTooltip(new javafx.scene.control.Tooltip("Every row that holds a value, with all its columns, in a script tab"));
+        header.setMaxWidth(Double.MAX_VALUE);
+        javafx.scene.layout.HBox.setHgrow(header, javafx.scene.layout.Priority.ALWAYS);
+        javafx.scene.layout.HBox top = new javafx.scene.layout.HBox(8, header, openQuery);
+        top.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        getChildren().addAll(top, split);
     }
 
     /** The values listed now (for tests). */
@@ -61,7 +69,22 @@ class MatchRowsView extends VBox {
         return rows.getItems().stream().map(Row::value).toList();
     }
 
+    /** What Open as query does; the button is enabled while rows are shown. */
+    void setOnOpenQuery(Runnable action) {
+        openQuery.setOnAction(e -> action.run());
+    }
+
+    /** Nothing shown: a new scan started. */
+    void clear() {
+        header.setText("Click a finding to see its rows.");
+        rows.getItems().clear();
+        rows.getColumns().clear();
+        full.clear();
+        openQuery.setDisable(true);
+    }
+
     void loading(String what) {
+        openQuery.setDisable(true);
         header.setText("Reading " + what + "…");
         rows.getItems().clear();
         full.clear();
@@ -76,6 +99,7 @@ class MatchRowsView extends VBox {
         this.values = values;
         this.whole = whole;
         this.ignoreCase = ignoreCase;
+        openQuery.setDisable(false);
         header.setText(what + " · " + found.values().size() + (found.more() ? "+" : "") + " row(s)"
                 + (found.more() ? " (the first " + found.values().size() + ")" : "")
                 + (found.holdsJson() ? " · values are JSON" : "")

@@ -83,7 +83,8 @@ class ScanTab extends Tab {
     private final DataGrid coverage = new DataGrid();
     private final Tab coverageTab = new Tab("Coverage");
     private final MatchRowsView matchRows = new MatchRowsView();
-    private final Tab rowsTab = new Tab("Rows", matchRows);
+    /** The finding whose rows are shown. */
+    private ScanFinding inspected;
     /** The findings in the order the grid lists them. */
     private final List<ScanFinding> listed = new ArrayList<>();
     /** Rows shown per finding. */
@@ -176,17 +177,18 @@ class ScanTab extends Tab {
 
         findings.setPlaceholder(new Label("Findings appear here as each table is scanned."));
         coverage.setPlaceholder(new Label("After a scan: what was not searched, and why."));
-        Tab findingsTab = new Tab("Findings", findings);
+        // a finding's rows beside the findings: a click on a finding shows them
+        SplitPane findingsAndRows = new SplitPane(findings, matchRows);
+        findingsAndRows.setDividerPositions(0.5);
+        Tab findingsTab = new Tab("Findings", findingsAndRows);
         coverageTab.setContent(coverage);
-        TabPane bottom = new TabPane(findingsTab, coverageTab, rowsTab);
-        findings.setOnMouseClicked(e -> {
-            int i = findings.getSelectionModel().getSelectedIndex();
-            if (e.getClickCount() == 2 && i >= 0 && i < listed.size()) {
-                bottom.getSelectionModel().select(rowsTab);
-                showRows(listed.get(i));
-            }
+        TabPane bottom = new TabPane(findingsTab, coverageTab);
+        findings.getFocusModel().focusedIndexProperty().addListener((o, a, i) -> {
+            int row = i.intValue();
+            if (row >= 0 && row < listed.size() && listed.get(row) != inspected) showRows(listed.get(row));
         });
-        findings.setTooltip(new Tooltip("Double-click a finding to see its rows"));
+        findings.setTooltip(new Tooltip("Click a finding to see its rows beside it"));
+        matchRows.setOnOpenQuery(this::openQuery);
         bottom.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         bottom.getStyleClass().add("sub-tabs");
         SplitPane split = new SplitPane(form, bottom);
@@ -424,6 +426,8 @@ class ScanTab extends Tab {
         }
         lastRequest = request;
         results.clear();
+        inspected = null;
+        matchRows.clear();
         showFindings();
         coverage.getItems().clear();
         coverageTab.setText("Coverage");
@@ -525,11 +529,18 @@ class ScanTab extends Tab {
         ScanRequest request = lastRequest;
         if (c == null || request == null) return;
         String what = f.table().displayName() + "." + f.column().name();
+        inspected = f;
         matchRows.loading(what);
-        rowsTab.setText("Rows · " + f.column().name());
         sessions.withSession(c, s -> Async.run(s, () -> DataScan.matchingRows(s, request, f.table(), f.column(), ROWS_SHOWN),
                 found -> matchRows.show(what, found, request.values(), request.wholeValue(), request.ignoreCase()),
                 ex -> matchRows.failed("Could not read the rows: " + ex.getMessage())), ex -> matchRows.failed("Could not connect: " + ex.getMessage()));
+    }
+
+    /** Open as query: every row of the shown finding, all columns, in a script tab on this connection. */
+    private void openQuery() {
+        ConnectionConfig c = connection.getValue();
+        if (c == null || lastRequest == null || inspected == null) return;
+        sessions.newScript(c, DataScan.matchQuery(c.getType(), lastRequest, inspected.table(), inspected.column()));
     }
 
     /** The findings as the grid lists them (for tests). */
