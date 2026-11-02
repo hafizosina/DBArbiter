@@ -133,7 +133,7 @@ final class PendingEdits {
     }
 
     /**
-     * One update per edited row that is neither new nor deleted: its primary key values (found among
+     * One update per edited row that is neither new nor deleted: its key values (primary or unique) (found among
      * {@code columnNames}, ignoring case) and its edited columns' new values, in column order.
      */
     List<RowUpdate> updates(List<String> columnNames, List<String> primaryKey) {
@@ -148,7 +148,7 @@ final class PendingEdits {
         return updates;
     }
 
-    /** The primary key of each row to delete, in the order they were marked; with their original values. */
+    /** The key (primary or unique) of each row to delete, in the order they were marked; with their original values. */
     List<Map<String, Object>> deletes(List<String> columnNames, List<String> primaryKey) {
         List<Map<String, Object>> keys = new ArrayList<>();
         for (List<Object> row : deleted) {
@@ -177,7 +177,7 @@ final class PendingEdits {
         Map<String, Object> key = new LinkedHashMap<>();
         for (String k : primaryKey) {
             int i = indexOf(columnNames, k);
-            if (i < 0) throw new IllegalStateException("The primary key column " + k + " is not in the result");
+            if (i < 0) throw new IllegalStateException("The key column " + k + " is not in the result");
             key.put(k, row.get(i));
         }
         return key;

@@ -167,7 +167,7 @@ class ScreenPiecesTest {
             List<Object> second = new java.util.ArrayList<>(List.of(2, "b", "y"));
             grid.show(new com.dbadmin.model.TableData(List.of("id", "name", "total"), List.of(first, second)));
             // "total" is not a table column (e.g. computed in the query)
-            view.enableEditing(new TableEditing.Target(null, null, List.of("id"), java.util.Set.of("id", "name"),
+            view.enableEditing(new TableEditing.Target(null, null, new com.dbadmin.service.DatabaseSession.RowKey(List.of("id"), null), java.util.Set.of("id", "name"),
                     java.util.Set.of("id"), false), () -> { }, false);
             DataGrid.Editor editor = grid.editor();
             Object def = PendingEdits.Default.VALUE;

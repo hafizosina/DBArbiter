@@ -325,7 +325,7 @@ class DataView extends BorderPane {
 
     /**
      * Makes the shown rows editable for {@code target}'s table: the columns that are table columns
-     * (not the primary key, which finds the row); new rows get every table column. Rows can be added,
+     * (not the key, primary or unique, which finds the row); new rows get every table column. Rows can be added,
      * duplicated and deleted. {@code onSaved} runs after a successful save; {@code reloads}: it shows the rows
      * again (with the values the database gave new rows), else new rows stay as inserted, no longer editable.
      */
@@ -340,7 +340,7 @@ class DataView extends BorderPane {
         Set<Integer> newRowColumns = new HashSet<>();
         List<String> names = grid.columnNames();
         Set<String> pk = new HashSet<>();
-        target.primaryKey().forEach(k -> pk.add(k.toLowerCase()));
+        target.key().columns().forEach(k -> pk.add(k.toLowerCase()));
         boolean keyShown = pk.stream().allMatch(k -> names.stream().anyMatch(n -> n.equalsIgnoreCase(k)));
         if (!target.readOnlyConnection() && keyShown) {
             for (int i = 0; i < names.size(); i++) {
@@ -434,7 +434,7 @@ class DataView extends BorderPane {
         if (target.readOnlyConnection()) {
             editInfo.setText("🔒 Read-only connection: untick \"Read-only\" in Edit Connection to edit these rows.");
         } else if (!keyShown) {
-            editInfo.setText("Not editable: the primary key (" + String.join(", ", target.primaryKey()) + ") is not in the result.");
+            editInfo.setText("Not editable: the " + target.key().describe() + " is not in the result.");
         }
         updateEditBar();
     }
@@ -442,7 +442,7 @@ class DataView extends BorderPane {
     /**
      * Copy as SQL for the rows of {@code target}'s table, with their values as shown (edits included): INSERT of
      * every table column in the result (cells left to the database are left out), UPDATE of the other columns by
-     * the primary key, DELETE by it. New rows have no row to update or delete yet, so only INSERT writes them.
+     * the key (primary or unique), DELETE by it. New rows have no row to update or delete yet, so only INSERT writes them.
      */
     private DataGrid.SqlCopier sqlCopier(TableEditing.Target target, List<String> names, Set<String> pk, boolean keyShown) {
         return new DataGrid.SqlCopier() {
@@ -552,8 +552,8 @@ class DataView extends BorderPane {
         List<String> names = grid.columnNames();
         DatabaseSession.RowChanges changes;
         try {
-            changes = new DatabaseSession.RowChanges(edits.deletes(names, target.primaryKey()),
-                    edits.updates(names, target.primaryKey()), edits.inserts(names));
+            changes = new DatabaseSession.RowChanges(edits.deletes(names, target.key().columns()),
+                    edits.updates(names, target.key().columns()), edits.inserts(names));
         } catch (IllegalStateException ex) {
             editInfo.setText("Could not prepare the changes: " + ex.getMessage());
             return;

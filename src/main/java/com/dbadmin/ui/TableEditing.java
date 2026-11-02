@@ -10,15 +10,16 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.Consumer;
 
-/** Finds out whether shown rows can be edited: one table with a primary key, on a writable connection. */
+/** Finds out whether shown rows can be edited: one table with a primary key or a NOT NULL unique key, on a writable connection. */
 final class TableEditing {
 
     /**
-     * What edits write to. {@code columns}: the table's column names (lower case); {@code generated}: those the
+     * What edits write to. {@code key}: what finds a row again (primary key, else a unique key of NOT NULL columns);
+     * {@code columns}: the table's column names (lower case); {@code generated}: those the
      * database fills in (serial, auto increment), lower case. With {@code readOnlyConnection} nothing is
      * editable, but the user is told why.
      */
-    record Target(DatabaseSession session, TableRef table, List<String> primaryKey, Set<String> columns,
+    record Target(DatabaseSession session, TableRef table, DatabaseSession.RowKey key, Set<String> columns,
                   Set<String> generated, boolean readOnlyConnection) {
     }
 
@@ -26,7 +27,7 @@ final class TableEditing {
     }
 
     /**
-     * Calls back (FX thread) with the target if the table has a primary key; otherwise calls
+     * Calls back (FX thread) with the target if the table has a primary key or a NOT NULL unique key; otherwise calls
      * {@code notEditable} with the reason.
      */
     static void forTable(DatabaseSession session, TableRef table, Consumer<Target> then, Consumer<String> notEditable) {
@@ -35,21 +36,21 @@ final class TableEditing {
             return;
         }
         Async.run(session, () -> {
-            List<String> pk = session.primaryKey(table);
+            DatabaseSession.RowKey key = session.rowKey(table);
             Set<String> columns = new HashSet<>();
             session.columnDefs(table).forEach(c -> columns.add(c.name().toLowerCase(Locale.ROOT)));
-            if (pk.isEmpty()) return null;
+            if (key == null) return null;
             Set<String> generated = new HashSet<>();
             session.generatedColumns(table).forEach(c -> generated.add(c.toLowerCase(Locale.ROOT)));
-            return new Target(session, table, pk, columns, generated, session.getConfig().isReadOnly());
+            return new Target(session, table, key, columns, generated, session.getConfig().isReadOnly());
         }, target -> {
             if (target != null) then.accept(target);
-            else notEditable.accept(table.displayName() + " has no primary key, so a changed row could not be found again");
+            else notEditable.accept(table.displayName() + " has no primary key and no unique key of NOT NULL columns, so a changed row could not be found again");
         }, ex -> notEditable.accept("could not read the structure of " + table.displayName() + " (" + ex.getMessage() + ")"));
     }
 
     /**
-     * Calls back if {@code sql} is a plain SELECT from one table that has a primary key; otherwise
+     * Calls back if {@code sql} is a plain SELECT from one table that has a primary or unique key; otherwise
      * calls {@code notEditable} with the reason. Statements that read no table get neither.
      */
     static void forQuery(DatabaseSession session, String sql, Consumer<Target> then, Consumer<String> notEditable) {

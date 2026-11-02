@@ -178,6 +178,46 @@ final class Metadata {
         return new ArrayList<>(columns.values());
     }
 
+    /**
+     * What finds one row again for editing: the primary key, else the unique index with the fewest columns that are
+     * all NOT NULL (a NULL in a unique column matches no "= ?", and NULLs need not be unique). Partial and expression
+     * indexes do not count. Null if there is neither.
+     */
+    public DatabaseSession.RowKey rowKey(TableRef t) throws SQLException {
+        List<String> pk = primaryKey(t);
+        if (!pk.isEmpty()) return new DatabaseSession.RowKey(pk, null);
+        Map<String, String> notNull = new HashMap<>(); // lower case -> as named
+        Set<String> all = new HashSet<>();
+        for (ColumnDef c : columnDefs(t)) {
+            all.add(c.name().toLowerCase(java.util.Locale.ROOT));
+            if (!c.nullable()) notNull.put(c.name().toLowerCase(java.util.Locale.ROOT), c.name());
+        }
+        Map<String, TreeMap<Short, String>> indexes = new TreeMap<>();
+        Set<String> unusable = new HashSet<>();
+        try (ResultSet rs = connection().getMetaData().getIndexInfo(t.catalog(), t.schema(), t.name(), true, false)) {
+            while (rs.next()) {
+                if (rs.getShort("TYPE") == DatabaseMetaData.tableIndexStatistic || rs.getBoolean("NON_UNIQUE")) continue;
+                String name = rs.getString("INDEX_NAME");
+                if (name == null) continue;
+                String column = rs.getString("COLUMN_NAME");
+                String filter = rs.getString("FILTER_CONDITION");
+                if (column == null || filter != null && !filter.isBlank()
+                        || !notNull.containsKey(column.toLowerCase(java.util.Locale.ROOT))) {
+                    unusable.add(name); // an expression, a partial index or a nullable column
+                    continue;
+                }
+                indexes.computeIfAbsent(name, k -> new TreeMap<>())
+                        .put(rs.getShort("ORDINAL_POSITION"), notNull.get(column.toLowerCase(java.util.Locale.ROOT)));
+            }
+        }
+        String best = null;
+        for (var e : indexes.entrySet()) {
+            if (unusable.contains(e.getKey())) continue;
+            if (best == null || e.getValue().size() < indexes.get(best).size()) best = e.getKey();
+        }
+        return best == null ? null : new DatabaseSession.RowKey(new ArrayList<>(indexes.get(best).values()), best);
+    }
+
     /** The SQL a view (or materialized view) is defined by, as the database reports it; null if unknown. */
     public String viewDefinition(TableRef t) throws SQLException {
         return dialect.viewDefinition(this, t);

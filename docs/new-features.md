@@ -128,3 +128,21 @@ SQLite where it touches a database.
 - **Checked:** a long script and a job listed with progress; Stop from the panel stops the script; both leave.
 - **Impact:** Stop there is the same as the tab's own Stop / Cancel. A small timer refreshes the times while the
   panel is open.
+
+## Delete key on grid rows
+- **Done:** in an editable data grid (table tab, editable script result) Delete does Delete Row(s) of the right-click
+  menu on the selected rows: marked red, written only with Save. Not while a cell is being edited, not with
+  Ctrl / Alt / Shift. Delete drops nothing elsewhere (tables in the navigator, columns in Structure).
+- **Checked:** `GridDeleteKeyTest` (rows marked, already-marked rows left, modifiers and read-only grids do nothing).
+- **Impact:** none until Save, which still shows the DELETE statements and asks.
+
+## Edit rows by a unique key
+- **Done:** a table without a primary key can be edited (update and delete rows) by a unique key whose columns are
+  all NOT NULL; with several, the one with the fewest columns. Nullable, partial and expression unique indexes do
+  not count. The edit bar names the key when it is not in the result ("the unique key uq_users_email (email) is not
+  in the result"); Copy as SQL writes UPDATE / DELETE by it too.
+- **Checked:** `RowKeyTest` (SQLite: key choice and a save); PostgreSQL 16 and MySQL 8.4 in throwaway containers
+  (unique constraint and unique index, nullable / partial / expression indexes skipped, save by the key); a table tab
+  off-screen: key columns read-only, others editable, Delete marks the row.
+- **Impact:** tables that were "not editable: no primary key" may now be editable. Tables with a primary key are
+  unchanged. Saving still checks that each UPDATE / DELETE hits exactly one row and rolls everything back if not.

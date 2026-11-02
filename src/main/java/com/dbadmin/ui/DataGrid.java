@@ -65,7 +65,7 @@ class DataGrid extends TableView<List<Object>> {
     private final ReadOnlyObjectWrapper<CellValue> selectedCell = new ReadOnlyObjectWrapper<>();
     private TableData data;
     private Set<Integer> editableColumns = Set.of();
-    /** Columns a new row can be given a value in (the primary key too). */
+    /** Columns a new row can be given a value in (the key too). */
     private Set<Integer> newRowColumns = Set.of();
     private Editor editor;
 
@@ -214,7 +214,7 @@ class DataGrid extends TableView<List<Object>> {
 
     /**
      * True if the cell (original column index) can be edited now: of a shown row, in a column that is not the
-     * primary key; of a new row, any table column; never of a row marked to be deleted or one already inserted.
+     * key (primary or unique); of a new row, any table column; never of a row marked to be deleted or one already inserted.
      */
     boolean isEditable(List<Object> row, int column) {
         if (editor == null || row == null) return false;
@@ -274,7 +274,7 @@ class DataGrid extends TableView<List<Object>> {
         /** One statement per row (without ";"); rows it cannot write (e.g. a new row for UPDATE) are left out. */
         List<String> statements(SqlKind kind, List<List<Object>> rows) throws Exception;
 
-        /** Whether the rows hold the whole primary key, which UPDATE and DELETE need. */
+        /** Whether the rows hold the whole key (primary or unique), which UPDATE and DELETE need. */
         boolean hasKey();
     }
 

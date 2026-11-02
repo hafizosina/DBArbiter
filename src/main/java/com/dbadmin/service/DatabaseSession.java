@@ -251,12 +251,28 @@ public class DatabaseSession implements AutoCloseable {
         return metadata.primaryKey(t);
     }
 
-    /** One edited row: its primary key (column -> original value) and the new values (column -> value or null). */
+    /**
+     * The columns that find one row again: the primary key ({@code uniqueIndex} null) or a unique index of NOT NULL
+     * columns (its name).
+     */
+    public record RowKey(List<String> columns, String uniqueIndex) {
+        /** "primary key (id)" or "unique key uq_email (email)". */
+        public String describe() {
+            return (uniqueIndex == null ? "primary key" : "unique key " + uniqueIndex) + " (" + String.join(", ", columns) + ")";
+        }
+    }
+
+    /** The primary key, else a unique index of NOT NULL columns; null if the table has neither. */
+    public RowKey rowKey(TableRef t) throws SQLException {
+        return metadata.rowKey(t);
+    }
+
+    /** One edited row: its key (primary or unique) (column -> original value) and the new values (column -> value or null). */
     public record RowUpdate(Map<String, Object> key, Map<String, Object> values) {
     }
 
     /**
-     * Unsaved changes to one table's rows: rows to delete (by primary key), updates, and new rows
+     * Unsaved changes to one table's rows: rows to delete (by their key), updates, and new rows
      * (column -> value; columns left out get their default).
      */
     public record RowChanges(List<Map<String, Object>> deletes, List<RowUpdate> updates, List<Map<String, Object>> inserts) {
@@ -305,7 +321,7 @@ public class DatabaseSession implements AutoCloseable {
 
     /**
      * Applies the changes in one transaction: deletes, updates, then inserts. Each delete and update must hit
-     * exactly one row (found by its primary key); otherwise everything is rolled back and an exception says
+     * exactly one row (found by its primary or unique key); otherwise everything is rolled back and an exception says
      * which row. Values are sent as text (the database converts them), booleans as booleans, binary values as
      * bytes; key values with their original types. Returns the number of rows written.
      */
