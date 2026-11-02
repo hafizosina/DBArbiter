@@ -43,6 +43,7 @@ class ScanTabTest {
 
     @Test
     void scansTheTickedTablesAndColumnsAndListsTheRest() throws Exception {
+        String[] script = new String[1];
         Path file = tmp.resolve("shop.db");
         try (var c = DriverManager.getConnection("jdbc:sqlite:" + file); var st = c.createStatement()) {
             st.execute("create table template (id integer primary key, body text, title text, price real)");
@@ -73,6 +74,7 @@ class ScanTabTest {
 
             @Override
             public void newScript(ConnectionConfig c, String content) {
+                script[0] = content;
             }
         };
         ScanTab[] tab = new ScanTab[1];
@@ -100,9 +102,18 @@ class ScanTabTest {
             assertTrue(why.contains("logs/(table): left out by you"), why.toString());
             assertTrue(why.contains("template/price: not searched: REAL is not text"), why.toString());
         });
-        Fx.run(() -> t.showRows(t.findingsGridFindings().get(0)));
+        // a click on a finding (it gets the focus) shows its rows beside the findings
+        Fx.run(() -> {
+            t.findingsGrid().getFocusModel().focus(-1);
+            t.findingsGrid().getSelectionModel().clearAndSelect(0);
+        });
         await(() -> !t.matchRowsView().shownValues().isEmpty());
         Fx.run(() -> assertEquals(List.of("see https://cdn/Facebook.png"), t.matchRowsView().shownValues()));
+        // Open as query: every matching row, all columns, in a script tab
+        Fx.run(() -> t.matchRowsView().lookupAll(".button").stream()
+                .filter(n -> n instanceof javafx.scene.control.Button b && b.getText().equals("Open as query"))
+                .map(javafx.scene.control.Button.class::cast).findFirst().orElseThrow().fire());
+        assertTrue(script[0] != null && script[0].contains("SELECT *") && script[0].contains("Facebook.png"), String.valueOf(script[0]));
     }
 
     /** A saved scan opens again with its form (values, ticks) and findings, without scanning. */
