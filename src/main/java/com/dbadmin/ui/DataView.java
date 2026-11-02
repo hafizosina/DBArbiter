@@ -538,7 +538,7 @@ class DataView extends BorderPane {
         record.refresh();
         if (!editable) return;
         if (edits.isEmpty()) {
-            editInfo.setText("✎ Editable · double-click a cell · right-click to add or delete rows · saved only with Save");
+            editInfo.setText("✎ Editable · double-click a cell · right-click to add or delete rows (or Delete) · saved only with Save");
         } else {
             editInfo.setText(edits.summary() + ", not saved yet");
         }

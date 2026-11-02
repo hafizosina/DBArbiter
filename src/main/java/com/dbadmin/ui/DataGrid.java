@@ -80,9 +80,17 @@ class DataGrid extends TableView<List<Object>> {
             markCurrentCell();
         });
         // Ctrl+C: the selected cells; Ctrl+Shift+C: with the column names (not while a cell is being edited)
+        // Delete: as Delete Row(s) of the right-click menu where rows are edited (marked only, written with Save)
         addEventHandler(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
             if (e.getCode() == javafx.scene.input.KeyCode.C && e.isShortcutDown() && !e.isAltDown() && getEditingCell() == null) {
                 copySelection(e.isShiftDown());
+                e.consume();
+            } else if (e.getCode() == javafx.scene.input.KeyCode.DELETE && editor != null && !e.isShortcutDown()
+                    && !e.isAltDown() && !e.isShiftDown() && getEditingCell() == null) {
+                List<List<Object>> rows = selectedRows();
+                if (rows.stream().anyMatch(r -> editor.state(r) == RowState.SHOWN || editor.state(r) == RowState.NEW)) {
+                    editor.deleteRows(rows);
+                }
                 e.consume();
             }
         });
