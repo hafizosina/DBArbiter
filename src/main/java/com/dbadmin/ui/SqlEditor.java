@@ -30,8 +30,8 @@ import java.util.function.Supplier;
 
 /**
  * The SQL editor used by script tabs and by the query box of a table: syntax colors, line numbers,
- * autocomplete (typing / Ctrl+Space), find and replace (Ctrl+F / Ctrl+R / F3), Ctrl+Enter to run, and a bracket
- * or quote typed over selected text wraps it.
+ * autocomplete (typing / Ctrl+Space), find and replace (Ctrl+F / Ctrl+R / F3), Ctrl+Enter to run, a bracket
+ * or quote typed over selected text wraps it, and Ctrl+Shift+Q turns a pasted list of values into 'a', 'b', ….
  */
 class SqlEditor extends VBox {
 
@@ -88,6 +88,11 @@ class SqlEditor extends VBox {
             if (e.isShortcutDown() && (e.getCode() == KeyCode.SLASH || e.getCode() == KeyCode.DIVIDE)) {
                 e.consume();
                 toggleLineComment();
+                return;
+            }
+            if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.Q) {
+                e.consume();
+                quoteAsList();
                 return;
             }
             if (handleFindKeys(e)) e.consume();
@@ -245,6 +250,71 @@ class SqlEditor extends VBox {
         } else {
             area.moveTo(Math.max(from, Math.min(from + out.length(), caret + out.length() - (to - from))));
         }
+    }
+
+    /**
+     * Ctrl+Shift+Q: the selection, or with nothing selected the inside of the brackets around the caret
+     * ({@code in ( ... )}), is read as a list of values, one per line or separated by commas, and each becomes a
+     * quoted SQL string: {@code 'a',\n'b'}. Values already quoted are not quoted twice; a quote inside a value is
+     * doubled. The whitespace around the list is kept and the result stays selected. One undo step. False when
+     * there was nothing to quote.
+     */
+    boolean quoteAsList() {
+        int from = area.getSelection().getStart();
+        int to = area.getSelection().getEnd();
+        if (from == to) {
+            int[] inside = insideBrackets(area.getText(), area.getCaretPosition());
+            if (inside == null) return false;
+            from = inside[0];
+            to = inside[1];
+        }
+        String text = area.getText(from, to);
+        String body = text.strip();
+        if (body.isEmpty()) return false;
+        int lead = text.indexOf(body);
+        String quoted = quoteList(body);
+        area.replaceText(from + lead, from + lead + body.length(), quoted);
+        area.selectRange(from + lead, from + lead + quoted.length());
+        return true;
+    }
+
+    /** The values of {@code text}, one per line or comma-separated, as quoted SQL strings (see {@link #quoteAsList}). */
+    static String quoteList(String text) {
+        List<String> values = new ArrayList<>();
+        for (String part : text.split("[,\\t\\r\\n]+")) {
+            String v = part.strip();
+            if (v.length() >= 2 && (v.startsWith("'") && v.endsWith("'") || v.startsWith("\"") && v.endsWith("\""))) {
+                v = v.substring(1, v.length() - 1);
+                if (v.contains("''")) v = v.replace("''", "'"); // already escaped
+            }
+            if (!v.isEmpty()) values.add("'" + v.replace("'", "''") + "'");
+        }
+        return String.join(text.contains("\n") ? ",\n" : ", ", values);
+    }
+
+    /**
+     * The range between the brackets around {@code caret} (after '(' and before its ')'), or null when the caret
+     * is not inside a pair. Brackets inside quotes are not counted.
+     */
+    static int[] insideBrackets(String text, int caret) {
+        int depth = 0;
+        int open = -1;
+        for (int i = caret - 1; i >= 0 && open < 0; i--) {
+            char c = text.charAt(i);
+            if (c == ')') depth++;
+            else if (c == '(' && depth-- == 0) open = i;
+        }
+        if (open < 0) return null;
+        depth = 0;
+        boolean quoted = false;
+        for (int i = open + 1; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\'') quoted = !quoted;
+            else if (quoted) continue;
+            else if (c == '(') depth++;
+            else if (c == ')' && depth-- == 0) return i >= caret ? new int[]{open + 1, i} : null;
+        }
+        return null;
     }
 
     /** Ctrl+F, Ctrl+R and (Shift+)F3; true if the key was one of them. */
