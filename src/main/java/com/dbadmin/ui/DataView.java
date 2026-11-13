@@ -38,8 +38,12 @@ class DataView extends BorderPane {
 
     /** Show/hide the value panel everywhere at once. */
     private static final BooleanProperty SHOW_VALUE_PANEL = new SimpleBooleanProperty(true);
-    /** One row as a list of column / value pairs, in every view that offers it. */
-    private static final BooleanProperty RECORD_MODE = new SimpleBooleanProperty(false);
+    /** How the rows are shown, in every view that offers the modes (see {@link #offerViewModes}). */
+    enum ViewMode { GRID, RECORD, TEXT }
+
+    /** The view mode, the same everywhere: Grid, Record (one row as column / value pairs) or Text. */
+    private static final javafx.beans.property.ObjectProperty<ViewMode> VIEW_MODE =
+            new javafx.beans.property.SimpleObjectProperty<>(ViewMode.GRID);
     /** A changed compare value as a git-style line diff (else source and target side by side), everywhere at once. */
     private static final BooleanProperty LINE_DIFF = new SimpleBooleanProperty(true);
 
@@ -64,6 +68,9 @@ class DataView extends BorderPane {
     private final SplitPane split = new SplitPane(grid);
     private double divider = 0.7;
     private final RecordView record = new RecordView(grid, () -> this.canFetchMore, this::fetchMore);
+    private final TextView textView = new TextView(grid);
+    /** Grid / Record / Text at the left of the bottom bar, once offered (see {@link #offerViewModes}). */
+    private final HBox modeBar = new HBox();
 
     DataView() {
         VBox.setVgrow(inspector, javafx.scene.layout.Priority.ALWAYS); // the referenced row takes what it needs below
@@ -112,9 +119,14 @@ class DataView extends BorderPane {
         // one line: the edit hint and its buttons on the left, the row count on the right
         javafx.scene.layout.Region gap = new javafx.scene.layout.Region();
         HBox.setHgrow(gap, javafx.scene.layout.Priority.ALWAYS);
-        HBox bottom = new HBox(editBar, gap, moreBar);
+        modeBar.setAlignment(Pos.CENTER_LEFT);
+        modeBar.setPadding(new Insets(3, 0, 3, 8));
+        modeBar.setVisible(false);
+        modeBar.managedProperty().bind(modeBar.visibleProperty());
+        HBox bottom = new HBox(modeBar, editBar, gap, moreBar);
         bottom.setAlignment(Pos.CENTER_LEFT);
-        bottom.visibleProperty().bind(editBar.visibleProperty().or(moreBar.visibleProperty()));
+        bottom.getStyleClass().add("more-bar"); // the line above it
+        bottom.visibleProperty().bind(modeBar.visibleProperty().or(editBar.visibleProperty()).or(moreBar.visibleProperty()));
         bottom.managedProperty().bind(bottom.visibleProperty());
         setBottom(bottom);
         // anything else showing data in the grid (e.g. a table page) ends the chunked result
@@ -147,24 +159,81 @@ class DataView extends BorderPane {
         return grid;
     }
 
-    /** Follows the Record toggle (see {@link #recordToggle}); views without one stay a grid. */
-    void offerRecordMode() {
-        RECORD_MODE.addListener((o, a, on) -> showRecord(on));
-        showRecord(RECORD_MODE.get());
+    /**
+     * Puts the Grid / Record / Text switch at the left of the bottom bar and follows it (the mode is the same
+     * in every view that offers it); views without it stay a grid.
+     */
+    void offerViewModes() {
+        javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
+        for (ViewMode mode : ViewMode.values()) {
+            ToggleButton button = new ToggleButton(switch (mode) {
+                case GRID -> "Grid";
+                case RECORD -> "Record";
+                case TEXT -> "Text";
+            });
+            button.setUserData(mode);
+            button.setToggleGroup(group);
+            button.setFocusTraversable(false);
+            // joined into one control (modena's pill buttons)
+            button.getStyleClass().add(switch (mode) {
+                case GRID -> "left-pill";
+                case RECORD -> "center-pill";
+                case TEXT -> "right-pill";
+            });
+            button.setTooltip(new Tooltip(switch (mode) {
+                case GRID -> "The rows as a grid";
+                case RECORD -> "One row at a time as a list of columns and values; ◀ ▶ step through the rows";
+                case TEXT -> "The rows as plain text, to read, select and copy (Ctrl+F finds in it)";
+            }));
+            modeBar.getChildren().add(button);
+        }
+        modeBar.getStyleClass().add("view-modes");
+        modeBar.setVisible(true);
+        // one is always on: a click on the one already on keeps it
+        group.selectedToggleProperty().addListener((o, was, now) -> {
+            if (now == null) group.selectToggle(was);
+            else VIEW_MODE.set((ViewMode) now.getUserData());
+        });
+        Runnable follow = () -> {
+            ViewMode mode = VIEW_MODE.get();
+            group.getToggles().stream().filter(t -> t.getUserData() == mode).findFirst().ifPresent(group::selectToggle);
+            showMode(mode);
+        };
+        VIEW_MODE.addListener((o, a, b) -> follow.run());
+        follow.run();
     }
 
-    private void showRecord(boolean on) {
-        if (on == split.getItems().contains(record)) return;
+    /** The current view mode, everywhere. */
+    static ViewMode viewMode() {
+        return VIEW_MODE.get();
+    }
+
+    static void setViewMode(ViewMode mode) {
+        VIEW_MODE.set(mode);
+    }
+
+    TextView textView() {
+        return textView;
+    }
+
+    private void showMode(ViewMode mode) {
+        Node shown = switch (mode) {
+            case GRID -> grid;
+            case RECORD -> record;
+            case TEXT -> textView;
+        };
+        textView.setShowing(mode == ViewMode.TEXT);
+        if (split.getItems().get(0) == shown) return;
+        boolean fromRecord = split.getItems().get(0) == record;
         double[] dividers = split.getDividerPositions();
-        if (on) {
-            split.getItems().set(0, record);
+        split.getItems().set(0, shown);
+        split.setDividerPositions(dividers);
+        if (mode == ViewMode.RECORD) {
             record.showFocusedRow();
-        } else {
-            split.getItems().set(0, grid);
+        } else if (mode == ViewMode.GRID && fromRecord) {
             int row = grid.getFocusModel().getFocusedIndex();
             if (row >= 0) grid.scrollTo(row);
         }
-        split.setDividerPositions(dividers);
     }
 
     /**
@@ -536,6 +605,7 @@ class DataView extends BorderPane {
         saveEdits.setVisible(!edits.isEmpty());
         revertEdits.setVisible(!edits.isEmpty());
         record.refresh();
+        textView.refresh();
         if (!editable) return;
         if (edits.isEmpty()) {
             editInfo.setText("✎ Editable · double-click a cell · right-click to add or delete rows (or Delete) · saved only with Save");
@@ -765,14 +835,6 @@ class DataView extends BorderPane {
             divider = split.getDividerPositions()[0];
             split.getItems().remove(inspectorHost);
         }
-    }
-
-    /** A toolbar toggle for record mode: one row at a time, its columns listed down the page. */
-    static ToggleButton recordToggle() {
-        ToggleButton toggle = new ToggleButton("Record");
-        toggle.setTooltip(new Tooltip("Show one row at a time as a list of columns and values; ◀ ▶ step through the rows"));
-        toggle.selectedProperty().bindBidirectional(RECORD_MODE);
-        return toggle;
     }
 
     /** A toolbar toggle for the value panel. */

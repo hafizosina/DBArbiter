@@ -137,6 +137,7 @@
 .gear-menu > .arrow-button, .gear-menu > .arrow-button > .arrow { -fx-padding: 0; -fx-shape: null; }
 .gear-icon { -fx-fill: #555; }
 .more-bar { -fx-border-color: #d0d0d0 transparent transparent transparent; }
+.view-modes .toggle-button { -fx-padding: 1 8 1 8; }
 
 /* Tools > Compare */
 .cmp-icon { -fx-font-weight: bold; }

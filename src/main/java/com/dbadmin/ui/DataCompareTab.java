@@ -409,8 +409,8 @@ class DataCompareTab extends Tab implements UnsavedWork {
         // the results bar: column picker toggle · status filters (also the legend) · verdicts
         columnsToggle.setText("◧");
         columnsToggle.setTooltip(new Tooltip("Show or hide the column picker"));
-        statusBar.getChildren().addAll(columnsToggle, DataView.recordToggle(), new javafx.scene.control.Separator(javafx.geometry.Orientation.VERTICAL));
-        dataView.offerRecordMode();
+        statusBar.getChildren().addAll(columnsToggle, new javafx.scene.control.Separator(javafx.geometry.Orientation.VERTICAL));
+        dataView.offerViewModes();
         for (DataCompare.RowStatus status : DataCompare.RowStatus.values()) {
             CheckBox box = new CheckBox(statusLabel(status, "source", "target"));
             box.setMnemonicParsing(false); // keep the "_" in ONLY_IN_SOURCE

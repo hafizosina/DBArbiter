@@ -110,7 +110,7 @@ class ScriptTab extends Tab implements UnsavedWork {
         showMode(mode, initial);
         ToolBar bar = new ToolBar(runButton, runAllButton, stopButton, new Separator(Orientation.VERTICAL),
                 new Label("Connection:"), connection, mode, bindingWarning,
-                new Separator(Orientation.VERTICAL), DataView.recordToggle(), DataView.valuePanelToggle());
+                new Separator(Orientation.VERTICAL), DataView.valuePanelToggle());
         bindingWarning.getStyleClass().add("binding-warning");
         updateBindingWarning();
 
@@ -317,7 +317,7 @@ class ScriptTab extends Tab implements UnsavedWork {
                 (r.truncated() ? " (first " + ScriptRunner.FETCH_SIZE + "; more below the grid)" : "")
                 + " (" + r.millis() + " ms)");
         DataView view = new DataView();
-        view.offerRecordMode();
+        view.offerViewModes();
         view.showResult(r, session);
         TableEditing.forQuery(session, r.sql(), t -> view.enableEditing(t, () -> { }, false), view::showNotEditable);
         Tab tab = new Tab("Result " + number, view);

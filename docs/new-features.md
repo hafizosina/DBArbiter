@@ -146,3 +146,15 @@ SQLite where it touches a database.
   off-screen: key columns read-only, others editable, Delete marks the row.
 - **Impact:** tables that were "not editable: no primary key" may now be editable. Tables with a primary key are
   unchanged. Saving still checks that each UPDATE / DELETE hits exactly one row and rolls everything back if not.
+
+## View modes at the bottom: Grid / Record / Text
+- **Done:** the Record toggle left the toolbars (table tab, script tab, Data Compare results bar); the rows' bottom
+  bar now starts with a Grid | Record | Text switch, shared by all tabs as Record was. Text mode is new: the grid's
+  shown columns and rows (its sort order, hidden columns left out) as a plain-text table like psql, read-only, to
+  select and copy; Ctrl+F finds in it. Numbers line up on the right, line breaks show as ↵, a value longer than 80
+  characters is cut with "…" (the value panel has it all), "(N rows)" at the end. It follows new rows, fetched rows
+  and edits.
+- **Checked:** `TextViewTest` (the text, hidden columns and sort order, long values, the switch and that every view
+  follows it); a table tab off-screen on SQLite in all three modes.
+- **Impact:** the bottom bar is always shown where rows are (it was only shown with the edit hint or More rows).
+  Text mode does not edit; picking a cell there does nothing.

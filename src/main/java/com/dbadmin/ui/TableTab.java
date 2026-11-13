@@ -93,7 +93,7 @@ class TableTab extends Tab implements UnsavedWork {
         this.runner = new ScriptRunner(sessions, completer);
         runner.describedAs(() -> "Query " + table.name() + " · " + session.getConfig().getName());
         setOnSelectionChanged(e -> queryEditor.hidePopup());
-        dataView.offerRecordMode();
+        dataView.offerViewModes();
         setTooltip(new javafx.scene.control.Tooltip(session.getConfig().getName() + " · " + table.displayName()));
         setOnCloseRequest(e -> {
             if (!confirmClose()) e.consume();
@@ -421,7 +421,7 @@ class TableTab extends Tab implements UnsavedWork {
         importButton.setDisable(table.isView() || session.getConfig().isReadOnly());
         importButton.setOnAction(e -> TableTransfer.importData(getTabPane().getScene().getWindow(), session, table, transferHost));
         HBox bar = new HBox(8, run, runAll, stop, reset, new Separator(Orientation.VERTICAL), refresh,
-                DataView.recordToggle(), DataView.valuePanelToggle(), new Separator(Orientation.VERTICAL), export, importButton,
+                DataView.valuePanelToggle(), new Separator(Orientation.VERTICAL), export, importButton,
                 queryMessage, spacer, pageInfo, prev, next);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(6));
