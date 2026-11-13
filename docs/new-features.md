@@ -162,3 +162,19 @@ SQLite where it touches a database.
   four combinations.
 - **Impact:** the bottom bar is always shown where rows are (it was only shown with the edit hint or More rows).
   Text does not edit; picking a cell there does nothing.
+
+## Generate DDL of a column (Properties → Columns)
+- **Done:** right-click a column (or several) → Generate DDL (ADD COLUMN)…: a dialog with the ALTER TABLE … ADD COLUMN
+  statement(s) of each as it is now (type, collation, NOT NULL, default, PostgreSQL identity and COMMENT ON, MySQL
+  extra and COMMENT), colored, with Copy and Open in Script (on the same connection). Nothing is run. Also on
+  read-only connections (Add / Edit / Drop stay off there); not on views.
+- **Limits:** a generated column's expression is not read: it is written as a plain column with a note above it.
+  MySQL adds an auto_increment column only as a key: PRIMARY KEY is added when the column is the whole primary key,
+  else a note says so.
+- **Fixed on the way:** the right-click menu of Columns / Constraints / Foreign Keys / Indexes was removed when the
+  rows loaded (the grid clears its menu on new data); it is put back after each load.
+- **Checked:** `SchemaChangeTest`, `ColumnDdlTest`, `SchemaChangeSqliteTest` (the statement run on another table
+  makes the same column); PostgreSQL 16 and MySQL 8.4 in throwaway containers: identity, serial, varchar with a
+  default and comment, collation, enum, timestamp with on update, auto_increment primary key all came out the same,
+  generated columns as plain ones (as noted); a table tab off-screen: the menu on a read-write and a read-only
+  connection, and the dialog for two selected columns.

@@ -68,6 +68,22 @@ public final class SchemaChange {
         return sql;
     }
 
+    /**
+     * Generate DDL: the ADD COLUMN statement(s) that make {@code c} again as it is, e.g. on another database. As
+     * {@link #addColumn}, plus PostgreSQL's identity; SQLite keeps no comments. A generated column is written without
+     * its expression (not read): the caller says so.
+     */
+    public static List<String> addColumnDdl(DbType type, TableRef t, ColumnSpec c) {
+        // MySQL lists a generated column's kind in extra ("VIRTUAL GENERATED"), not something to write back
+        ColumnSpec spec = c.generated() ? new ColumnSpec(c.name(), c.type(), c.nullable(), null, c.comment(), "", c.collation(), true) : c;
+        String definition = columnDefinition(type, spec);
+        if (type == DbType.POSTGRESQL && !spec.extra().isEmpty()) definition += " " + spec.extra();
+        List<String> sql = new ArrayList<>();
+        sql.add(alter(type, t) + " ADD COLUMN " + definition);
+        if (type == DbType.POSTGRESQL && !c.comment().isEmpty()) sql.add(commentOn(type, t, c.name(), c.comment()));
+        return sql;
+    }
+
     /** The statements that turn {@code before} into {@code after}; none when nothing changed. */
     public static List<String> alterColumn(DbType type, TableRef t, ColumnSpec before, ColumnSpec after) {
         requireName(after.name(), "column");

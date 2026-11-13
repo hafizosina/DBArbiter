@@ -51,6 +51,19 @@ class SchemaChangeSqliteTest {
         return session.columnSpecs(orders).stream().filter(c -> c.name().equals(name)).findFirst().orElse(null);
     }
 
+    /** Generate DDL: the ADD COLUMN of a column, run on another table, makes the same column there. */
+    @Test
+    void generatedAddColumnMakesTheSameColumn() throws Exception {
+        session.applySchemaChange(List.of("CREATE TABLE copy (id integer)"));
+        TableRef copy = session.resolveTable(null, "copy");
+        for (String name : List.of("code", "total")) {
+            ColumnSpec original = column(name);
+            session.applySchemaChange(SchemaChange.addColumnDdl(DbType.SQLITE, copy, original));
+            ColumnSpec made = session.columnSpecs(copy).stream().filter(c -> c.name().equals(name)).findFirst().orElseThrow();
+            assertEquals(original, made);
+        }
+    }
+
     @Test
     void readsColumnsAsDefinedAndRenamesThemBack() throws Exception {
         ColumnSpec code = column("code");

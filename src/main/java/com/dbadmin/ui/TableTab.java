@@ -78,12 +78,14 @@ class TableTab extends Tab implements UnsavedWork {
     private final Button dropItem = new Button("Drop");
 
     private final TableActions.Host tableActions;
+    private final SessionProvider sessions;
 
     TableTab(DatabaseSession session, TableRef table, SessionProvider sessions, SqlCompleter completer, TableTransfer.Host transferHost,
              TableActions.Host tableActions) {
         super(table.name());
         setGraphic(TabBadge.of(table.isView() ? TabBadge.Kind.VIEW : TabBadge.Kind.TABLE));
         this.tableActions = tableActions;
+        this.sessions = sessions;
         this.session = session;
         this.table = table;
         this.transferHost = transferHost;
@@ -205,9 +207,14 @@ class TableTab extends Tab implements UnsavedWork {
             if (notEditable != null) b.setTooltip(new Tooltip(notEditable));
         }
         for (Map.Entry<String, Section> s : sections.entrySet()) {
-            if (!StructureEditing.SECTIONS.contains(s.getKey()) || notEditable != null) continue;
             DataGrid grid = s.getValue().grid();
-            grid.setContextMenu(structureMenu());
+            // Generate DDL changes nothing: also on read-only connections
+            // kept on the grid: showing rows clears its menu (DataGrid.show), showSection puts it back
+            if (s.getKey().equals(StructureEditing.COLUMNS) && !table.isView()) {
+                grid.getProperties().put(STRUCTURE_MENU, structureMenu(true, notEditable == null));
+            }
+            if (!StructureEditing.SECTIONS.contains(s.getKey()) || notEditable != null) continue;
+            grid.getProperties().putIfAbsent(STRUCTURE_MENU, structureMenu(false, true));
             grid.setOnMouseClicked(e -> {
                 if (e.getClickCount() == 2 && e.getButton() == javafx.scene.input.MouseButton.PRIMARY && selectedStructureRow() != null) {
                     structureAction(StructureAction.EDIT);
@@ -226,6 +233,8 @@ class TableTab extends Tab implements UnsavedWork {
     }
 
     private static final String DDL = "DDL";
+    /** The right-click menu of a Properties section's grid (see {@link #showSection}). */
+    private static final String STRUCTURE_MENU = "structure-menu";
     private final org.fxmisc.richtext.CodeArea ddlArea = new org.fxmisc.richtext.CodeArea();
     /** Next to Refresh, only while the DDL is shown. */
     private final Button ddlCopy = new Button("Copy");
@@ -266,6 +275,9 @@ class TableTab extends Tab implements UnsavedWork {
         section.grid().setPlaceholder(new Label("Loading…"));
         Async.run(session, section.loader(), data -> {
             section.grid().show(data);
+            if (section.grid().getProperties().get(STRUCTURE_MENU) instanceof javafx.scene.control.ContextMenu menu) {
+                section.grid().setContextMenu(menu);
+            }
             section.grid().setPlaceholder(new Label("No " + name.toLowerCase()));
         }, ex -> section.grid().setPlaceholder(errorLabel(ex)));
     }
@@ -307,7 +319,8 @@ class TableTab extends Tab implements UnsavedWork {
         return i >= 0 && i < grid.getItems().size() ? grid.getItems().get(i) : null;
     }
 
-    private javafx.scene.control.ContextMenu structureMenu() {
+    /** Add / Edit / Drop ({@code editable}: enabled), and for the columns Generate DDL. */
+    private javafx.scene.control.ContextMenu structureMenu(boolean columns, boolean editable) {
         javafx.scene.control.MenuItem add = new javafx.scene.control.MenuItem("Add…");
         add.setOnAction(e -> structureAction(StructureAction.ADD));
         javafx.scene.control.MenuItem edit = new javafx.scene.control.MenuItem("Edit…");
@@ -315,12 +328,68 @@ class TableTab extends Tab implements UnsavedWork {
         javafx.scene.control.MenuItem drop = new javafx.scene.control.MenuItem("Drop");
         drop.setOnAction(e -> structureAction(StructureAction.DROP));
         javafx.scene.control.ContextMenu menu = new javafx.scene.control.ContextMenu(add, edit, drop);
+        javafx.scene.control.MenuItem ddl = new javafx.scene.control.MenuItem("Generate DDL (ADD COLUMN)…");
+        ddl.setOnAction(e -> generateColumnDdl());
+        if (columns) menu.getItems().addAll(new javafx.scene.control.SeparatorMenuItem(), ddl);
         menu.setOnShowing(e -> {
             boolean row = selectedStructureRow() != null;
-            edit.setDisable(!row);
-            drop.setDisable(!row);
+            add.setDisable(!editable);
+            edit.setDisable(!editable || !row);
+            drop.setDisable(!editable || !row);
+            ddl.setDisable(!row);
         });
         return menu;
+    }
+
+    /** The selected columns' names (Properties → Columns), in the listed order; the focused one when none is selected. */
+    private List<String> selectedColumnNames() {
+        DataGrid grid = sections.get(StructureEditing.COLUMNS).grid();
+        List<List<Object>> rows = new java.util.ArrayList<>(grid.selectedRows());
+        List<Object> focused = selectedStructureRow();
+        if (rows.isEmpty() && focused != null) rows.add(focused);
+        return rows.stream().map(r -> String.valueOf(r.get(1))).toList();
+    }
+
+    /** Generate DDL for the selected columns: ALTER TABLE … ADD COLUMN as each is now, shown to copy or open in a script. */
+    private void generateColumnDdl() {
+        List<String> names = selectedColumnNames();
+        if (names.isEmpty()) return;
+        javafx.stage.Window owner = getTabPane() == null ? null : getTabPane().getScene().getWindow();
+        Async.run(session, () -> java.util.Map.entry(session.columnSpecs(table), session.primaryKey(table)), read -> {
+            String sql = columnDdl(session.getConfig().getType(), table, read.getKey(), read.getValue(), names);
+            ColumnDdlDialog.show(owner, session.getConfig(), names.size() == 1 ? "Column " + names.get(0) : names.size() + " columns",
+                    table, sql, script -> sessions.newScript(session.getConfig(), script));
+        }, ex -> {
+            javafx.scene.control.Alert a = new javafx.scene.control.Alert(javafx.scene.control.Alert.AlertType.ERROR,
+                    ex.getMessage(), javafx.scene.control.ButtonType.OK);
+            if (owner != null) a.initOwner(owner);
+            a.setHeaderText("Could not read the columns");
+            InAppDialogs.show(a);
+        });
+    }
+
+    /**
+     * The ADD COLUMN statements of {@code names} (in that order), each ending with ";". MySQL adds an auto_increment
+     * column only as a key: the table's primary key of that one column gets PRIMARY KEY, another one a note.
+     */
+    static String columnDdl(com.dbadmin.model.DbType type, TableRef table, List<com.dbadmin.service.ColumnSpec> specs,
+                            List<String> primaryKey, List<String> names) {
+        StringBuilder out = new StringBuilder();
+        for (String name : names) {
+            com.dbadmin.service.ColumnSpec spec = specs.stream().filter(c -> c.name().equals(name)).findFirst().orElse(null);
+            if (spec == null) {
+                out.append("-- ").append(name).append(": not in the table any more (Refresh)\n");
+                continue;
+            }
+            if (spec.generated()) out.append("-- ").append(name).append(" is a generated column: add its GENERATED ALWAYS AS (…) expression\n");
+            List<String> statements = new java.util.ArrayList<>(com.dbadmin.service.SchemaChange.addColumnDdl(type, table, spec));
+            if (type == com.dbadmin.model.DbType.MYSQL && spec.extra().toLowerCase(java.util.Locale.ROOT).contains("auto_increment")) {
+                if (primaryKey.equals(List.of(name))) statements.set(0, statements.get(0) + " PRIMARY KEY");
+                else out.append("-- ").append(name).append(" is auto_increment: MySQL adds it only as a key (add PRIMARY KEY or a KEY on it)\n");
+            }
+            for (String statement : statements) out.append(statement).append(";\n");
+        }
+        return out.toString();
     }
 
     private void structureAction(StructureAction action) {
