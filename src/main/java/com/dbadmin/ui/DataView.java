@@ -38,12 +38,10 @@ class DataView extends BorderPane {
 
     /** Show/hide the value panel everywhere at once. */
     private static final BooleanProperty SHOW_VALUE_PANEL = new SimpleBooleanProperty(true);
-    /** How the rows are shown, in every view that offers the modes (see {@link #offerViewModes}). */
-    enum ViewMode { GRID, RECORD, TEXT }
-
-    /** The view mode, the same everywhere: Grid, Record (one row as column / value pairs) or Text. */
-    private static final javafx.beans.property.ObjectProperty<ViewMode> VIEW_MODE =
-            new javafx.beans.property.SimpleObjectProperty<>(ViewMode.GRID);
+    /** Record (one row as column / value pairs) instead of Grid, in every view that offers it (see {@link #offerViewModes}). */
+    private static final BooleanProperty RECORD_MODE = new SimpleBooleanProperty(false);
+    /** Text: the grid's rows, or the record's columns, as plain text; on top of Grid or Record, everywhere at once. */
+    private static final BooleanProperty TEXT_MODE = new SimpleBooleanProperty(false);
     /** A changed compare value as a git-style line diff (else source and target side by side), everywhere at once. */
     private static final BooleanProperty LINE_DIFF = new SimpleBooleanProperty(true);
 
@@ -160,77 +158,77 @@ class DataView extends BorderPane {
     }
 
     /**
-     * Puts the Grid / Record / Text switch at the left of the bottom bar and follows it (the mode is the same
-     * in every view that offers it); views without it stay a grid.
+     * Puts the view switches at the left of the bottom bar and follows them (the same in every view that offers
+     * them): Grid | Record, one of the two, and Text on its own, as plain text of either; views without them stay a grid.
      */
     void offerViewModes() {
         javafx.scene.control.ToggleGroup group = new javafx.scene.control.ToggleGroup();
-        for (ViewMode mode : ViewMode.values()) {
-            ToggleButton button = new ToggleButton(switch (mode) {
-                case GRID -> "Grid";
-                case RECORD -> "Record";
-                case TEXT -> "Text";
-            });
-            button.setUserData(mode);
-            button.setToggleGroup(group);
-            button.setFocusTraversable(false);
-            // joined into one control (modena's pill buttons)
-            button.getStyleClass().add(switch (mode) {
-                case GRID -> "left-pill";
-                case RECORD -> "center-pill";
-                case TEXT -> "right-pill";
-            });
-            button.setTooltip(new Tooltip(switch (mode) {
-                case GRID -> "The rows as a grid";
-                case RECORD -> "One row at a time as a list of columns and values; ◀ ▶ step through the rows";
-                case TEXT -> "The rows as plain text, to read, select and copy (Ctrl+F finds in it)";
-            }));
-            modeBar.getChildren().add(button);
-        }
+        ToggleButton gridButton = new ToggleButton("Grid");
+        gridButton.setTooltip(new Tooltip("The rows as a grid"));
+        gridButton.getStyleClass().add("left-pill");
+        ToggleButton recordButton = new ToggleButton("Record");
+        recordButton.setTooltip(new Tooltip("One row at a time as a list of columns and values; ◀ ▶ step through the rows"));
+        recordButton.getStyleClass().add("right-pill");
+        ToggleButton textButton = new ToggleButton("Text");
+        textButton.setTooltip(new Tooltip("Show the grid or the record as plain text, to read, select and copy (Ctrl+F finds in it)"));
+        textButton.selectedProperty().bindBidirectional(TEXT_MODE);
+        for (ToggleButton b : List.of(gridButton, recordButton, textButton)) b.setFocusTraversable(false);
+        gridButton.setToggleGroup(group);
+        recordButton.setToggleGroup(group);
+        HBox.setMargin(textButton, new Insets(0, 0, 0, 6));
+        modeBar.getChildren().setAll(gridButton, recordButton, textButton);
         modeBar.getStyleClass().add("view-modes");
         modeBar.setVisible(true);
-        // one is always on: a click on the one already on keeps it
+        // one of Grid / Record is always on: a click on the one already on keeps it
         group.selectedToggleProperty().addListener((o, was, now) -> {
             if (now == null) group.selectToggle(was);
-            else VIEW_MODE.set((ViewMode) now.getUserData());
+            else RECORD_MODE.set(now == recordButton);
         });
         Runnable follow = () -> {
-            ViewMode mode = VIEW_MODE.get();
-            group.getToggles().stream().filter(t -> t.getUserData() == mode).findFirst().ifPresent(group::selectToggle);
-            showMode(mode);
+            group.selectToggle(RECORD_MODE.get() ? recordButton : gridButton);
+            showModes();
         };
-        VIEW_MODE.addListener((o, a, b) -> follow.run());
+        RECORD_MODE.addListener((o, a, b) -> follow.run());
+        TEXT_MODE.addListener((o, a, b) -> showModes());
         follow.run();
     }
 
-    /** The current view mode, everywhere. */
-    static ViewMode viewMode() {
-        return VIEW_MODE.get();
+    static boolean recordMode() {
+        return RECORD_MODE.get();
     }
 
-    static void setViewMode(ViewMode mode) {
-        VIEW_MODE.set(mode);
+    static boolean textMode() {
+        return TEXT_MODE.get();
+    }
+
+    /** Sets the modes of every view (Grid when {@code record} is false). */
+    static void setModes(boolean record, boolean text) {
+        RECORD_MODE.set(record);
+        TEXT_MODE.set(text);
     }
 
     TextView textView() {
         return textView;
     }
 
-    private void showMode(ViewMode mode) {
-        Node shown = switch (mode) {
-            case GRID -> grid;
-            case RECORD -> record;
-            case TEXT -> textView;
-        };
-        textView.setShowing(mode == ViewMode.TEXT);
+    RecordView recordView() {
+        return record;
+    }
+
+    private void showModes() {
+        boolean recordOn = RECORD_MODE.get();
+        boolean text = TEXT_MODE.get();
+        Node shown = recordOn ? record : text ? textView : grid;
+        textView.setShowing(!recordOn && text);
+        record.setTextMode(text);
         if (split.getItems().get(0) == shown) return;
         boolean fromRecord = split.getItems().get(0) == record;
         double[] dividers = split.getDividerPositions();
         split.getItems().set(0, shown);
         split.setDividerPositions(dividers);
-        if (mode == ViewMode.RECORD) {
+        if (recordOn) {
             record.showFocusedRow();
-        } else if (mode == ViewMode.GRID && fromRecord) {
+        } else if (shown == grid && fromRecord) {
             int row = grid.getFocusModel().getFocusedIndex();
             if (row >= 0) grid.scrollTo(row);
         }

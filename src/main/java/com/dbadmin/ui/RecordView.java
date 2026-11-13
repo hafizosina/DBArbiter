@@ -19,6 +19,7 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
+import org.fxmisc.richtext.CodeArea;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -41,6 +42,10 @@ class RecordView extends BorderPane {
     private final Runnable fetchMore;
     /** The row shown: an index into the grid's items, -1 when there are none. */
     private int row = -1;
+    /** Text mode: the row's columns and values as plain text instead of the list. */
+    private final org.fxmisc.richtext.CodeArea text = new org.fxmisc.richtext.CodeArea();
+    private final javafx.scene.Node textPane = FindBar.over(text, new org.fxmisc.flowless.VirtualizedScrollPane<>(text));
+    private boolean textMode;
 
     /**
      * @param moreAvailable true if rows beyond the grid's can be fetched
@@ -71,12 +76,16 @@ class RecordView extends BorderPane {
             e.consume();
         });
         // a filter: the table's own keys move the focus on Ctrl+arrows
-        fields.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+        javafx.event.EventHandler<javafx.scene.input.KeyEvent> stepKeys = e -> {
             if (e.isControlDown() && e.getCode() == KeyCode.RIGHT) step(1);
             else if (e.isControlDown() && e.getCode() == KeyCode.LEFT) step(-1);
             else return;
             e.consume();
-        });
+        };
+        fields.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, stepKeys);
+        text.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, stepKeys);
+        text.setEditable(false);
+        text.getStyleClass().add("inspector-text"); // monospace, themed like the value panel
 
         prev.setTooltip(new Tooltip("Previous row (Ctrl+Left)"));
         prev.setOnAction(e -> step(-1));
@@ -96,7 +105,51 @@ class RecordView extends BorderPane {
         });
         grid.getItems().addListener((ListChangeListener<List<Object>>) c -> updatePosition());
         // the shown values change with edits made in the grid's menu or the value panel
-        grid.selectedCellProperty().addListener(o -> fields.refresh());
+        grid.selectedCellProperty().addListener(o -> {
+            fields.refresh();
+            updateText();
+        });
+    }
+
+    /** The row as plain text (on) or as the list of fields (off). */
+    void setTextMode(boolean on) {
+        if (on == textMode) return;
+        textMode = on;
+        setCenter(on ? textPane : fields);
+        updateText();
+    }
+
+    CodeArea textArea() {
+        return text;
+    }
+
+    /** The shown row as text: a line per shown column, "name : value", a value of several lines indented under it. */
+    static String format(List<String> names, List<Object> values) {
+        int width = names.stream().mapToInt(String::length).max().orElse(0);
+        String indent = " ".repeat(width + 3);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < names.size(); i++) {
+            Object v = values.get(i);
+            String value = v == null ? "[NULL]" : v == PendingEdits.Default.VALUE ? "[DEFAULT]" : v.toString();
+            out.append(names.get(i)).append(" ".repeat(width - names.get(i).length())).append(" : ")
+                    .append(value.replace("\r\n", "\n").replace('\r', '\n').replace("\n", "\n" + indent)).append('\n');
+        }
+        return out.toString();
+    }
+
+    private void updateText() {
+        if (!textMode) return;
+        List<String> names = new ArrayList<>();
+        List<Object> values = new ArrayList<>();
+        for (Integer column : fields.getItems()) {
+            names.add(grid.columnNames().get(column));
+            values.add(valueOf(column));
+        }
+        String shown = row < 0 ? "No rows" : format(names, values);
+        if (shown.equals(text.getText())) return; // a click in the grid's data leaves the caret where it was
+        text.replaceText(shown);
+        text.moveTo(0);
+        text.requestFollowCaret();
     }
 
     /** Shows the grid's row {@code index} (kept within the rows), keeping the picked column. */
@@ -114,11 +167,12 @@ class RecordView extends BorderPane {
         if (focused != null && focused.getTableColumn() != null) {
             fields.getSelectionModel().select((Integer) focused.getTableColumn().getUserData());
         }
-        fields.requestFocus();
+        (textMode ? text : fields).requestFocus();
     }
 
     void refresh() {
         fields.refresh();
+        updateText();
     }
 
     private void step(int by) {
@@ -134,6 +188,7 @@ class RecordView extends BorderPane {
         List<Integer> columns = new ArrayList<>();
         if (row >= 0) grid.getVisibleLeafColumns().forEach(col -> columns.add((Integer) col.getUserData()));
         fields.setItems(FXCollections.observableArrayList(columns));
+        updateText();
         if (columns.isEmpty()) return;
         fields.getSelectionModel().select(picked != null && columns.contains(picked) ? picked : columns.get(0));
         focusGridCell();
