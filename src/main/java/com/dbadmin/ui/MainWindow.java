@@ -133,10 +133,10 @@ public class MainWindow implements SessionProvider {
         tree.setShowRoot(false);
         tree.setCellFactory(tv -> new NavCell());
         tree.setOnMouseClicked(e -> {
-            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 2) openSelectedTable();
+            if (e.getButton() == MouseButton.PRIMARY && e.getClickCount() == 2) openSelected();
         });
         tree.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.ENTER) openSelectedTable();
+            if (e.getCode() == KeyCode.ENTER) openSelected();
         });
         tree.setContextMenu(buildContextMenu());
         tree.getSelectionModel().selectedItemProperty().addListener((o, a, b) -> updateMenuItems());
@@ -401,6 +401,8 @@ public class MainWindow implements SessionProvider {
                 sessions.get(n.connection().getId()).ifPresent(s -> items.addAll(tableMenu(s, n.table())));
             } else if (n.kind() == NavNode.Kind.SEQUENCE) {
                 sessions.get(n.connection().getId()).ifPresent(s -> items.addAll(sequenceMenu(s, n)));
+            } else if (n.kind() == NavNode.Kind.FUNCTION) {
+                sessions.get(n.connection().getId()).ifPresent(s -> items.addAll(functionMenu(s, n)));
             } else if (n.kind() == NavNode.Kind.CONNECTION) {
                 items.addAll(connectionMenu(n.connection()));
             } else {
@@ -416,7 +418,7 @@ public class MainWindow implements SessionProvider {
 
     /** A sequence's right-click items: copy its name (PostgreSQL: its nextval), Reset Sequence… where allowed. */
     private List<MenuItem> sequenceMenu(DatabaseSession session, NavNode n) {
-        String name = String.valueOf(n.sequence().get(0));
+        String name = String.valueOf(n.row().get(0));
         List<MenuItem> items = new ArrayList<>();
         MenuItem copyName = new MenuItem("Copy Name");
         copyName.setOnAction(e -> CopyText.toClipboard(name));
@@ -428,7 +430,7 @@ public class MainWindow implements SessionProvider {
         }
         if (TableActions.canResetSequence(session.getConfig())) {
             MenuItem reset = new MenuItem("Reset Sequence…");
-            reset.setOnAction(e -> TableActions.resetSequence(stage, session, n.namespace(), n.sequence(), () -> {
+            reset.setOnAction(e -> TableActions.resetSequence(stage, session, n.namespace(), n.row(), () -> {
                 status.setText("Sequence " + name + " reset");
                 refreshSelected();
             }));
@@ -436,6 +438,27 @@ public class MainWindow implements SessionProvider {
             items.add(reset);
         }
         return items;
+    }
+
+    /** A function's right-click items: Show Definition…, Copy Name. */
+    private List<MenuItem> functionMenu(DatabaseSession session, NavNode n) {
+        MenuItem show = new MenuItem("Show Definition…");
+        show.setOnAction(e -> showFunctionDefinition(session, n));
+        MenuItem copyName = new MenuItem("Copy Name");
+        copyName.setOnAction(e -> CopyText.toClipboard(String.valueOf(n.row().get(0))));
+        return List.of(show, copyName);
+    }
+
+    /** The function's CREATE statement, read-only, to copy or open in a script (nothing is run). */
+    private void showFunctionDefinition(DatabaseSession session, NavNode n) {
+        List<Object> row = n.row();
+        Async.run(session, () -> session.functionDefinition(n.namespace(), row), sql -> {
+            String what = String.valueOf(row.get(1)).toLowerCase();
+            String header = Character.toUpperCase(what.charAt(0)) + what.substring(1) + " " + n.namespace().label() + "."
+                    + NavNode.functionLabel(row);
+            InAppDialogs.show(ColumnDdlDialog.create(stage, n.connection(), "Definition", header, sql,
+                    text -> newScript(n.connection(), text)));
+        }, ex -> error("Could not read the definition of " + row.get(0), ex));
     }
 
     /** A table's right-click items, in the tree and in the search results: open, data, the table's own, scripts. */
@@ -699,6 +722,7 @@ public class MainWindow implements SessionProvider {
                     if (c.getType().hasMaterializedViews() || !materialized.isEmpty()) {
                         item.getChildren().add(folder(c, "Materialized Views", materialized));
                     }
+                    if (c.getType().hasFunctions()) item.getChildren().add(functionsFolder(c, ns, session));
                     item.getChildren().add(sequencesFolder(c, ns, session));
                     tablesFolder.setExpanded(true);
                     status.setText(ns.label() + ": " + tables.size() + " tables/views");
@@ -765,15 +789,27 @@ public class MainWindow implements SessionProvider {
      * the folder is opened, so listing the tables never waits for them or fails with them (e.g. without the rights).
      */
     private TreeItem<NavNode> sequencesFolder(ConnectionConfig c, Namespace ns, DatabaseSession session) {
-        TreeItem<NavNode> folder = new TreeItem<>(NavNode.folder(c, "Sequences"));
+        return lazyFolder(c, "Sequences", session, () -> session.listSequences(ns, null).rows(), r -> NavNode.sequence(c, ns, r));
+    }
+
+    /** The schema's functions and procedures, read only when the folder is opened (as {@link #sequencesFolder}). */
+    private TreeItem<NavNode> functionsFolder(ConnectionConfig c, Namespace ns, DatabaseSession session) {
+        return lazyFolder(c, "Functions", session, () -> session.listFunctions(ns).rows(), r -> NavNode.function(c, ns, r));
+    }
+
+    /** A folder whose rows are read when it is first opened, then counted in its label. */
+    private TreeItem<NavNode> lazyFolder(ConnectionConfig c, String name, DatabaseSession session,
+                                         java.util.concurrent.Callable<List<List<Object>>> read,
+                                         java.util.function.Function<List<Object>, NavNode> node) {
+        TreeItem<NavNode> folder = new TreeItem<>(NavNode.folder(c, name));
         folder.getChildren().add(message("Loading…"));
         boolean[] loaded = {false};
         folder.expandedProperty().addListener((o, was, open) -> {
             if (!open || loaded[0]) return;
             loaded[0] = true;
-            Async.run(session, () -> session.listSequences(ns, null).rows(), rows -> {
-                folder.setValue(NavNode.folder(c, "Sequences (" + rows.size() + ")"));
-                folder.getChildren().setAll(rows.stream().map(r -> new TreeItem<>(NavNode.sequence(c, ns, r))).toList());
+            Async.run(session, read, rows -> {
+                folder.setValue(NavNode.folder(c, name + " (" + rows.size() + ")"));
+                folder.getChildren().setAll(rows.stream().map(r -> new TreeItem<>(node.apply(r))).toList());
                 if (rows.isEmpty()) folder.getChildren().add(message("(none)"));
             }, ex -> folder.getChildren().setAll(List.of(message("Could not read them: " + ex.getMessage()))));
         });
@@ -885,6 +921,16 @@ public class MainWindow implements SessionProvider {
                 return;
             }
             todo.addAll(item.getChildren());
+        }
+    }
+
+    /** Double-click / Enter: a table opens, a function shows its definition. */
+    private void openSelected() {
+        NavNode node = selectedNode();
+        if (node != null && node.kind() == NavNode.Kind.FUNCTION) {
+            sessions.get(node.connection().getId()).ifPresent(s -> showFunctionDefinition(s, node));
+        } else {
+            openSelectedTable();
         }
     }
 
@@ -1266,6 +1312,7 @@ public class MainWindow implements SessionProvider {
                     icon.getStyleClass().add(t.isMaterializedView() ? "matview" : t.isView() ? "view" : "table");
                 }
                 case SEQUENCE -> icon.setText("#");
+                case FUNCTION -> icon.setText("ƒ");
                 case MESSAGE -> icon.setText("");
             }
             setGraphic(icon);

@@ -366,6 +366,14 @@ final class Metadata {
         return dialect.restartSequence(this, ns, sequence, table, next);
     }
 
+    public TableData listFunctions(Namespace ns) throws SQLException {
+        return new TableData(List.of("Function", "Kind", "Arguments", "Returns", "Id"), dialect.functions(this, ns));
+    }
+
+    public String functionDefinition(Namespace ns, List<Object> row) throws SQLException {
+        return dialect.functionDefinition(this, ns, row);
+    }
+
     /** Runs a metadata query with string parameters; nulls become empty strings. */
     List<List<Object>> query(String sql, String... params) throws SQLException {
         try (PreparedStatement ps = connection().prepareStatement(sql)) {

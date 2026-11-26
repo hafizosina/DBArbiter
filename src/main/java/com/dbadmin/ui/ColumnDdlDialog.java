@@ -23,16 +23,23 @@ final class ColumnDdlDialog {
     /** The dialog, not shown yet (see {@link #show}). */
     static Dialog<ButtonType> create(Window owner, ConnectionConfig connection, String what, TableRef table, String sql,
                                      Consumer<String> openScript) {
+        return create(owner, connection, "Generate DDL", what + " of " + table.displayName() + " as ALTER TABLE … ADD COLUMN (nothing is run)",
+                sql, openScript);
+    }
+
+    /** The same dialog for any SQL to read: {@code title} and {@code header} say what it is. */
+    static Dialog<ButtonType> create(Window owner, ConnectionConfig connection, String title, String header, String sql,
+                                     Consumer<String> openScript) {
         Dialog<ButtonType> dialog = new Dialog<>();
         if (owner != null) dialog.initOwner(owner);
-        dialog.setTitle("Generate DDL");
-        dialog.setHeaderText(what + " of " + table.displayName() + " as ALTER TABLE … ADD COLUMN (nothing is run)");
+        dialog.setTitle(title);
+        dialog.setHeaderText(header);
         CodeArea area = new CodeArea(sql);
         area.setEditable(false);
         area.getStyleClass().add("sql-editor");
         area.setStyleSpans(0, SqlHighlighter.highlight(sql, connection.getType()));
         VirtualizedScrollPane<CodeArea> scroll = new VirtualizedScrollPane<>(area);
-        scroll.setPrefSize(760, Math.min(320, 60 + 18 * sql.split("\n").length));
+        scroll.setPrefSize(760, Math.min(480, 60 + 18 * sql.split("\n").length));
         dialog.getDialogPane().setContent(FindBar.over(area, scroll));
         dialog.getDialogPane().getButtonTypes().addAll(COPY, OPEN, ButtonType.CLOSE);
         // Copy keeps the dialog open

@@ -116,6 +116,43 @@ final class MySqlDialect implements Dialect {
         return "ALTER TABLE " + m.qualifiedName(new TableRef(ns.catalog(), null, table, "TABLE")) + " AUTO_INCREMENT = " + next;
     }
 
+    /** information_schema.ROUTINES, the arguments from PARAMETERS (IN / OUT / INOUT for procedures). Id is the type. */
+    @Override
+    public List<List<Object>> functions(Metadata m, Namespace ns) throws SQLException {
+        return m.query("""
+                select r.ROUTINE_NAME, r.ROUTINE_TYPE,
+                       coalesce((select group_concat(concat(case when r.ROUTINE_TYPE = 'PROCEDURE' then concat(p.PARAMETER_MODE, ' ') else '' end,
+                                                            p.PARAMETER_NAME, ' ', p.DTD_IDENTIFIER)
+                                                     order by p.ORDINAL_POSITION separator ', ')
+                                 from information_schema.PARAMETERS p
+                                 where p.SPECIFIC_SCHEMA = r.ROUTINE_SCHEMA and p.SPECIFIC_NAME = r.SPECIFIC_NAME
+                                   and p.ROUTINE_TYPE = r.ROUTINE_TYPE and p.ORDINAL_POSITION > 0), ''),
+                       case when r.ROUTINE_TYPE = 'FUNCTION' then coalesce(r.DTD_IDENTIFIER, '') else '' end,
+                       r.ROUTINE_TYPE
+                from information_schema.ROUTINES r
+                where r.ROUTINE_SCHEMA = ?
+                order by r.ROUTINE_NAME, r.ROUTINE_TYPE
+                """, ns.catalog());
+    }
+
+    /** SHOW CREATE FUNCTION / PROCEDURE; without the rights to see the body it is empty, and ROUTINE_DEFINITION is used. */
+    @Override
+    public String functionDefinition(Metadata m, Namespace ns, List<Object> row) throws SQLException {
+        String type = "PROCEDURE".equals(row.get(4)) ? "PROCEDURE" : "FUNCTION";
+        String name = String.valueOf(row.get(0));
+        List<List<Object>> shown = m.query("show create " + type + " "
+                + m.qualifiedName(new TableRef(ns.catalog(), null, name, type)));
+        String def = shown.isEmpty() || shown.get(0).size() < 3 ? "" : String.valueOf(shown.get(0).get(2));
+        if (def.isBlank()) {
+            String body = Metadata.first(m.query("""
+                    select coalesce(ROUTINE_DEFINITION, '') from information_schema.ROUTINES
+                    where ROUTINE_SCHEMA = ? and ROUTINE_NAME = ? and ROUTINE_TYPE = ?
+                    """, ns.catalog(), name, type));
+            def = "-- the body only: SHOW CREATE " + type + " needs more rights\n" + (body == null ? "" : body);
+        }
+        return def.stripTrailing() + "\n";
+    }
+
     @Override
     public List<List<Object>> triggers(Metadata m, TableRef t) throws SQLException {
         return m.query("""

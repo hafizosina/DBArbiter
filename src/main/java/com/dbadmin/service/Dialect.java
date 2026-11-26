@@ -61,4 +61,18 @@ interface Dialect {
 
     /** The statement that makes the sequence give {@code next} next. */
     String restartSequence(Metadata m, Namespace ns, String sequence, String table, long next) throws SQLException;
+
+    /**
+     * The namespace's functions and procedures as rows of (name, kind, arguments, returns, id), ordered by name;
+     * kind is FUNCTION, PROCEDURE, AGGREGATE or WINDOW, returns is "" for a procedure, id is what
+     * {@link #functionDefinition} needs to find the one row (overloads share a name). None by default (SQLite).
+     */
+    default List<List<Object>> functions(Metadata m, Namespace ns) throws SQLException {
+        return List.of();
+    }
+
+    /** The statement that creates the function of {@code row} (a row of {@link #functions}), as text to read or copy. */
+    default String functionDefinition(Metadata m, Namespace ns, List<Object> row) throws SQLException {
+        return "";
+    }
 }

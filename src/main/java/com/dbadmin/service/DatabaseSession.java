@@ -543,6 +543,16 @@ public class DatabaseSession implements AutoCloseable {
         return metadata.restartSequence(ns, sequence, table, next);
     }
 
+    /** The namespace's functions and procedures: rows of (name, kind, arguments, returns, id). */
+    public TableData listFunctions(Namespace ns) throws SQLException {
+        return metadata.listFunctions(ns);
+    }
+
+    /** The CREATE statement of a function, {@code row} being one of {@link #listFunctions}. */
+    public String functionDefinition(Namespace ns, List<Object> row) throws SQLException {
+        return metadata.functionDefinition(ns, row);
+    }
+
     public TableData listTriggers(TableRef t) throws SQLException {
         return metadata.listTriggers(t);
     }

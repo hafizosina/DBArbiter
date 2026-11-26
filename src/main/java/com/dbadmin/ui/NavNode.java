@@ -7,10 +7,13 @@ import com.dbadmin.model.Namespace;
 import com.dbadmin.model.TableRef;
 
 /** What a node in the navigator tree represents. */
-/** {@code sequence}: for a SEQUENCE node, its row of {@link com.dbadmin.service.DatabaseSession#listSequences}. */
-record NavNode(Kind kind, String label, ConnectionConfig connection, Namespace namespace, TableRef table, List<Object> sequence) {
+/**
+ * {@code row}: for a SEQUENCE node, its row of {@link com.dbadmin.service.DatabaseSession#listSequences}; for a
+ * FUNCTION node, its row of {@link com.dbadmin.service.DatabaseSession#listFunctions}.
+ */
+record NavNode(Kind kind, String label, ConnectionConfig connection, Namespace namespace, TableRef table, List<Object> row) {
 
-    enum Kind { CONNECTION, NAMESPACE, FOLDER, TABLE, SEQUENCE, MESSAGE }
+    enum Kind { CONNECTION, NAMESPACE, FOLDER, TABLE, SEQUENCE, FUNCTION, MESSAGE }
 
     static NavNode connection(ConnectionConfig c) {
         return new NavNode(Kind.CONNECTION, null, c, null, null, null);
@@ -32,6 +35,16 @@ record NavNode(Kind kind, String label, ConnectionConfig connection, Namespace n
     static NavNode sequence(ConnectionConfig c, Namespace ns, List<Object> row) {
         String last = String.valueOf(row.get(1));
         return new NavNode(Kind.SEQUENCE, row.get(0) + (last.isEmpty() ? "" : "  · " + last), c, ns, null, row);
+    }
+
+    /** A function of the namespace, labelled "name(arguments) → returns" (a procedure: no "→"). */
+    static NavNode function(ConnectionConfig c, Namespace ns, List<Object> row) {
+        return new NavNode(Kind.FUNCTION, functionLabel(row), c, ns, null, row);
+    }
+
+    static String functionLabel(List<Object> row) {
+        String returns = String.valueOf(row.get(3));
+        return row.get(0) + "(" + row.get(2) + ")" + (returns.isEmpty() ? "" : " → " + returns);
     }
 
     static NavNode message(String text) {

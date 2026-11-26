@@ -188,6 +188,32 @@ final class PostgresDialect implements Dialect {
         return "ALTER SEQUENCE " + m.qualifiedName(new TableRef(null, ns.schema(), sequence, "SEQUENCE")) + " RESTART WITH " + next;
     }
 
+    /** From pg_proc; functions that belong to an extension (pgcrypto, postgis, …) are left out. Id is the oid. */
+    @Override
+    public List<List<Object>> functions(Metadata m, Namespace ns) throws SQLException {
+        return m.query("""
+                select p.proname,
+                       case p.prokind when 'p' then 'PROCEDURE' when 'a' then 'AGGREGATE' when 'w' then 'WINDOW' else 'FUNCTION' end,
+                       pg_get_function_identity_arguments(p.oid), coalesce(pg_get_function_result(p.oid), ''), p.oid::text
+                from pg_proc p
+                join pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = ?
+                  and not exists (select 1 from pg_depend d where d.classid = 'pg_proc'::regclass and d.objid = p.oid and d.deptype = 'e')
+                order by p.proname, 3
+                """, ns.schema());
+    }
+
+    /** pg_get_functiondef; it cannot write an aggregate, which gets a comment saying so. */
+    @Override
+    public String functionDefinition(Metadata m, Namespace ns, List<Object> row) throws SQLException {
+        String name = m.qualifiedName(new TableRef(null, ns.schema(), String.valueOf(row.get(0)), "FUNCTION"));
+        if ("AGGREGATE".equals(row.get(1))) {
+            return "-- aggregate " + name + "(" + row.get(2) + ")\n-- PostgreSQL cannot print the CREATE AGGREGATE of an aggregate\n";
+        }
+        String def = Metadata.first(m.query("select pg_get_functiondef(?::oid)", String.valueOf(row.get(4))));
+        return def == null ? "" : def.endsWith("\n") ? def.stripTrailing() + ";\n" : def + ";\n";
+    }
+
     /** From pg_attribute: format_type writes the type with its length or precision; identity and generated columns marked. */
     @Override
     public List<ColumnSpec> columns(Metadata m, TableRef t) throws SQLException {

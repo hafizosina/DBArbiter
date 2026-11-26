@@ -45,6 +45,8 @@ class MetadataTest {
             assertEquals("tier", s.listForeignKeys(variant).rows().get(0).get(2));
             assertTrue(s.ddl(variant).startsWith("CREATE TABLE"));
             assertTrue(s.viewDefinition(tables.stream().filter(TableRef::isView).findFirst().orElseThrow()).contains("select id from variant"));
+            // SQLite has no stored functions: an empty list, not an error
+            assertEquals(List.of(), s.listFunctions(namespaces.get(0)).rows());
         }
     }
 }

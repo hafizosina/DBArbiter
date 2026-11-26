@@ -96,6 +96,11 @@ public enum DbType {
         return this == POSTGRESQL;
     }
 
+    /** Stored functions and procedures (SQLite has none). */
+    public boolean hasFunctions() {
+        return this != SQLITE;
+    }
+
     /**
      * Streams a large result only inside a transaction (PostgreSQL: autocommit off, else every row is read at once).
      */
