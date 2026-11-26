@@ -60,6 +60,7 @@ class ScriptTab extends Tab implements UnsavedWork {
     private final Button runButton = new Button("▶ Run");
     private final Button runAllButton = new Button("▶▶ Run All");
     private final Button stopButton = new Button("■ Stop");
+    private final Button formatButton = new Button("Format");
 
     private final String untitledName;
     private Path file;
@@ -98,6 +99,11 @@ class ScriptTab extends Tab implements UnsavedWork {
         runAllButton.setTooltip(new Tooltip("Run the whole script, or the selection"));
         runAllButton.setOnAction(e -> run());
         runAllButton.disableProperty().bind(runner.runningProperty());
+        formatButton.setTooltip(new Tooltip("Lay out the statement at the cursor, or the selection (Ctrl+Shift+F)"));
+        formatButton.setOnAction(e -> {
+            editor.formatSql();
+            editor.focusEditor();
+        });
         stopButton.setOnAction(e -> stop());
         stopButton.disableProperty().bind(runner.runningProperty().not());
         Label mode = new Label();
@@ -109,6 +115,7 @@ class ScriptTab extends Tab implements UnsavedWork {
         });
         showMode(mode, initial);
         ToolBar bar = new ToolBar(runButton, runAllButton, stopButton, new Separator(Orientation.VERTICAL),
+                formatButton, new Separator(Orientation.VERTICAL),
                 new Label("Connection:"), connection, mode, bindingWarning,
                 new Separator(Orientation.VERTICAL), DataView.valuePanelToggle());
         bindingWarning.getStyleClass().add("binding-warning");

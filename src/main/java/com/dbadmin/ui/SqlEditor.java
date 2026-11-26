@@ -4,6 +4,7 @@ import com.dbadmin.model.ConnectionConfig;
 import com.dbadmin.model.DbType;
 import com.dbadmin.service.CompletionContext;
 import com.dbadmin.service.DatabaseSession;
+import com.dbadmin.service.SqlFormatter;
 import com.dbadmin.service.SqlSplitter;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
@@ -31,7 +32,8 @@ import java.util.function.Supplier;
 /**
  * The SQL editor used by script tabs and by the query box of a table: syntax colors, line numbers,
  * autocomplete (typing / Ctrl+Space), find and replace (Ctrl+F / Ctrl+R / F3), Ctrl+Enter to run, a bracket
- * or quote typed over selected text wraps it, and Ctrl+Shift+Q turns a pasted list of values into 'a', 'b', ….
+ * or quote typed over selected text wraps it, Ctrl+Shift+Q turns a pasted list of values into 'a', 'b', …, and
+ * Ctrl+Shift+F formats the statement at the caret or the selection.
  */
 class SqlEditor extends VBox {
 
@@ -93,6 +95,11 @@ class SqlEditor extends VBox {
             if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.Q) {
                 e.consume();
                 quoteAsList();
+                return;
+            }
+            if (e.isShortcutDown() && e.isShiftDown() && e.getCode() == KeyCode.F) {
+                e.consume();
+                formatSql();
                 return;
             }
             if (handleFindKeys(e)) e.consume();
@@ -315,6 +322,71 @@ class SqlEditor extends VBox {
             else if (c == ')' && depth-- == 0) return i >= caret ? new int[]{open + 1, i} : null;
         }
         return null;
+    }
+
+    /**
+     * Ctrl+Shift+F: lays out the selection, or with nothing selected the statement at the caret (the one Ctrl+Enter
+     * runs), with {@link SqlFormatter}: each statement of it on its own, the text between them kept. A selection
+     * stays selected; otherwise the caret stays at the same code. One undo step. False when nothing changed.
+     */
+    boolean formatSql() {
+        String text = area.getText();
+        ConnectionConfig c = connection.get();
+        DbType type = c == null ? null : c.getType();
+        int from = area.getSelection().getStart();
+        int to = area.getSelection().getEnd();
+        boolean selection = from < to && !area.getSelectedText().isBlank();
+        if (!selection) {
+            SqlSplitter.Statement s = SqlSplitter.statementAt(text, area.getCaretPosition(), type);
+            if (s == null) return false;
+            from = s.start();
+            to = s.end();
+        }
+        String before = text.substring(from, to);
+        String after = formatStatements(before, type);
+        if (after.equals(before)) return false;
+        int caret = area.getCaretPosition();
+        area.replaceText(from, to, after);
+        if (selection) {
+            area.selectRange(from, from + after.length());
+        } else if (caret >= from && caret <= to) {
+            area.moveTo(from + samePlace(before, caret - from, after));
+        } else {
+            area.moveTo(caret <= from ? caret : caret + after.length() - before.length());
+        }
+        return true;
+    }
+
+    /** Each statement of {@code text} formatted; what lies between them (';', blank lines) is kept. */
+    static String formatStatements(String text, DbType type) {
+        StringBuilder out = new StringBuilder();
+        int at = 0;
+        for (SqlSplitter.Statement s : SqlSplitter.statements(text, type)) {
+            out.append(text, at, s.start()).append(SqlFormatter.format(s.sql(), type));
+            at = s.end();
+        }
+        return out.append(text.substring(at)).toString();
+    }
+
+    /**
+     * Where offset {@code offset} of {@code before} is in {@code after}, the same text with other whitespace: after
+     * the same number of other characters.
+     */
+    static int samePlace(String before, int offset, String after) {
+        int code = 0;
+        for (int i = 0; i < offset && i < before.length(); i++) {
+            if (!Character.isWhitespace(before.charAt(i))) code++;
+        }
+        int i = 0;
+        while (i < after.length() && code > 0) {
+            if (!Character.isWhitespace(after.charAt(i))) code--;
+            i++;
+        }
+        // right before code it stays right before that code, not at the end of the line above
+        if (offset < before.length() && !Character.isWhitespace(before.charAt(offset))) {
+            while (i < after.length() && Character.isWhitespace(after.charAt(i))) i++;
+        }
+        return i;
     }
 
     /** Ctrl+F, Ctrl+R and (Shift+)F3; true if the key was one of them. */
