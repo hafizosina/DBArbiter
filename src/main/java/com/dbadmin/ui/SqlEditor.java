@@ -86,6 +86,18 @@ class SqlEditor extends VBox {
                 onRun.run();
             }
         });
+        // after completionKeys, so Tab still accepts a shown suggestion
+        area.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() != KeyCode.TAB || e.isConsumed() || popup.isShowing()
+                    || e.isShortcutDown() || e.isAltDown()) return;
+            if (e.isShiftDown()) {
+                e.consume();
+                shiftLines(true);
+            } else if (area.getSelection().getLength() > 0) {
+                e.consume();
+                shiftLines(false);
+            }
+        });
         addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.isShortcutDown() && (e.getCode() == KeyCode.SLASH || e.getCode() == KeyCode.DIVIDE)) {
                 e.consume();
@@ -258,6 +270,75 @@ class SqlEditor extends VBox {
             area.moveTo(Math.max(from, Math.min(from + out.length(), caret + out.length() - (to - from))));
         }
     }
+
+    /** The text {@link #shiftLines(String, int, int, boolean)} puts in place of {@code from..to}, and the new selection. */
+    record LineShift(int from, int to, String text, int anchor, int caret) { }
+
+    /**
+     * Tab with a selection indents every selected line by four spaces (the formatter's indent); Shift+Tab
+     * outdents them, or the caret's line, by up to four spaces or one tab. The selection follows the text.
+     * One undo step.
+     */
+    void shiftLines(boolean outdent) {
+        LineShift s = shiftLines(area.getText(), area.getAnchor(), area.getCaretPosition(), outdent);
+        if (s == null) return;
+        area.replaceText(s.from(), s.to(), s.text());
+        area.selectRange(s.anchor(), s.caret());
+    }
+
+    /** See {@link #shiftLines(boolean)}; null when nothing changes. */
+    static LineShift shiftLines(String text, int anchor, int caret, boolean outdent) {
+        int selStart = Math.min(anchor, caret);
+        int selEnd = Math.max(anchor, caret);
+        int end = selEnd;
+        // a selection ending at the very start of a line does not include that line
+        if (end > selStart && text.charAt(end - 1) == '\n') end--;
+        int from = text.lastIndexOf('\n', selStart - 1) + 1;
+        int to = text.indexOf('\n', end);
+        if (to < 0) to = text.length();
+
+        String[] lines = text.substring(from, to).split("\n", -1);
+        int[] oldStarts = new int[lines.length];
+        int[] newStarts = new int[lines.length];
+        int[] change = new int[lines.length];
+        StringBuilder out = new StringBuilder();
+        int pos = from;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (i > 0) out.append('\n');
+            oldStarts[i] = pos;
+            newStarts[i] = from + out.length();
+            pos += line.length() + 1;
+            if (outdent) {
+                int cut = 0;
+                if (line.startsWith("\t")) cut = 1;
+                else while (cut < INDENT.length() && cut < line.length() && line.charAt(cut) == ' ') cut++;
+                change[i] = -cut;
+                out.append(line, cut, line.length());
+            } else if (line.isBlank() && lines.length > 1) {
+                out.append(line); // blank lines between selected ones stay empty
+            } else {
+                change[i] = INDENT.length();
+                out.append(INDENT).append(line);
+            }
+        }
+        String replaced = out.toString();
+        if (replaced.equals(text.substring(from, to))) return null;
+        int total = replaced.length() - (to - from);
+        int toFinal = to;
+        java.util.function.IntUnaryOperator map = p -> {
+            if (p > toFinal) return p + total;
+            int i = lines.length - 1;
+            while (i > 0 && oldStarts[i] > p) i--;
+            int col = p - oldStarts[i];
+            // a position at the start of a line stays there, so the new indent is part of the selection
+            int moved = change[i] > 0 ? (col == 0 ? 0 : col + change[i]) : Math.max(0, col + change[i]);
+            return newStarts[i] + moved;
+        };
+        return new LineShift(from, to, replaced, map.applyAsInt(anchor), map.applyAsInt(caret));
+    }
+
+    private static final String INDENT = "    ";
 
     /**
      * Ctrl+Shift+Q: the selection, or with nothing selected the inside of the brackets around the caret
