@@ -5,6 +5,7 @@ import com.dbadmin.model.DbType;
 import com.dbadmin.service.CompletionContext;
 import com.dbadmin.service.DatabaseSession;
 import com.dbadmin.service.SqlFormatter;
+import com.dbadmin.service.SqlErrorSpot;
 import com.dbadmin.service.SqlSplitter;
 import javafx.application.Platform;
 import javafx.geometry.Bounds;
@@ -18,6 +19,7 @@ import org.fxmisc.richtext.CodeArea;
 import org.fxmisc.richtext.LineNumberFactory;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
+import org.fxmisc.richtext.model.TwoDimensional;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -45,6 +47,10 @@ class SqlEditor extends VBox {
     private final SessionProvider sessions;
     private final Supplier<ConnectionConfig> connection;
     private int completionRequest;
+    /** The error marked by {@link #showError}, [start, end); start is -1 when there is none. */
+    private int errorStart = -1;
+    private int errorEnd;
+    private boolean errorLineShown;
     /** Connections that failed to open while typing; only Ctrl+Space retries them. */
     private final Set<String> autoConnectFailed = new HashSet<>();
 
@@ -66,6 +72,7 @@ class SqlEditor extends VBox {
                 .subscribe(ignore -> rehighlight());
         area.addEventFilter(KeyEvent.KEY_PRESSED, this::completionKeys);
         area.plainTextChanges().subscribe(change -> {
+            errorStart = -1; // the text is no longer what failed; unmarked by the re-highlight above
             String inserted = change.getInserted();
             if (inserted.length() == 1 && change.getRemoved().isEmpty() && isCompletionTrigger(inserted.charAt(0))) {
                 Platform.runLater(() -> requestCompletion(false));
@@ -175,19 +182,64 @@ class SqlEditor extends VBox {
         rehighlight();
     }
 
-    /** For Ctrl+Enter: the selected text, or the statement at the caret ("" if there is none). */
-    String statementToRun() {
-        String selected = area.getSelectedText();
-        if (!selected.isBlank()) return selected;
+    /** For Ctrl+Enter: the selected text, or the statement at the caret ("" if there is none), and where it is. */
+    SqlSplitter.Statement statementToRun() {
+        if (!area.getSelectedText().isBlank()) return selectedPart();
         ConnectionConfig c = connection.get();
         SqlSplitter.Statement s = SqlSplitter.statementAt(area.getText(), area.getCaretPosition(), c == null ? null : c.getType());
-        return s == null ? "" : s.sql();
+        return s == null ? new SqlSplitter.Statement(0, 0, "") : s;
     }
 
-    /** The selected text, or all of it when nothing is selected. */
-    String sqlToRun() {
-        String selected = area.getSelectedText();
-        return selected.isBlank() ? area.getText() : selected;
+    /** The selected text, or all of it when nothing is selected, and where it is. */
+    SqlSplitter.Statement sqlToRun() {
+        return area.getSelectedText().isBlank()
+                ? new SqlSplitter.Statement(0, area.getLength(), area.getText()) : selectedPart();
+    }
+
+    private SqlSplitter.Statement selectedPart() {
+        return new SqlSplitter.Statement(area.getSelection().getStart(), area.getSelection().getEnd(), area.getSelectedText());
+    }
+
+    // ---- the last run's error --------------------------------------------
+
+    /**
+     * Marks where a statement failed, the word and its line, and scrolls there; the caret and the selection stay.
+     * The mark goes with the next edit or run. Returns " (line 25, column 11)", or "" when there is nothing to
+     * mark: no spot, or the text was changed while the statement ran.
+     *
+     * @param offset where the text that was run starts in the editor
+     */
+    String showError(int offset, SqlSplitter.Statement statement, SqlErrorSpot spot) {
+        clearError();
+        int at = offset + statement.start();
+        if (spot == null || !area.getText().startsWith(statement.sql(), at)) return "";
+        errorStart = at + spot.start();
+        errorEnd = at + spot.end();
+        rehighlight();
+        TwoDimensional.Position p = area.offsetToPosition(errorStart, TwoDimensional.Bias.Forward);
+        int line = p.getMajor();
+        boolean visible = area.getScene() != null && area.getVisibleParagraphs().size() > 0
+                && line > area.firstVisibleParToAllParIndex() && line < area.lastVisibleParToAllParIndex();
+        if (!visible) area.showParagraphAtTop(Math.max(0, line - 3));
+        return " (line " + (line + 1) + ", column " + (p.getMinor() + 1) + ")";
+    }
+
+    /** Removes the mark of {@link #showError}. */
+    void clearError() {
+        if (errorStart < 0) return;
+        errorStart = -1;
+        rehighlight();
+    }
+
+    /** Tints the line of the error, and no other. */
+    private void markErrorLine() {
+        int line = errorStart < 0 ? -1 : area.offsetToPosition(errorStart, TwoDimensional.Bias.Forward).getMajor();
+        if (line < 0 && !errorLineShown) return;
+        for (int i = 0; i < area.getParagraphs().size(); i++) {
+            Collection<String> style = i == line ? List.of("error-line") : List.of();
+            if (!area.getParagraph(i).getParagraphStyle().equals(style)) area.setParagraphStyle(i, style);
+        }
+        errorLineShown = line >= 0;
     }
 
     /** Focuses the text; for a tab just opened, waits until the editor is actually in the window. */
@@ -495,14 +547,25 @@ class SqlEditor extends VBox {
                 last = m[1];
             }
             marks.add(List.of(), area.getLength() - last);
-            spans = spans.overlay(marks.create(), (syntax, mark) -> {
-                if (mark.isEmpty()) return syntax;
-                List<String> both = new ArrayList<>(syntax);
-                both.addAll(mark);
-                return both;
-            });
+            spans = spans.overlay(marks.create(), SqlEditor::both);
+        }
+        if (errorStart >= 0) {
+            StyleSpans<Collection<String>> mark = new StyleSpansBuilder<Collection<String>>()
+                    .add(List.of(), errorStart)
+                    .add(List.of("error-mark"), errorEnd - errorStart)
+                    .add(List.of(), area.getLength() - errorEnd)
+                    .create();
+            spans = spans.overlay(mark, SqlEditor::both);
         }
         area.setStyleSpans(0, spans);
+        markErrorLine();
+    }
+
+    private static Collection<String> both(Collection<String> styles, Collection<String> mark) {
+        if (mark.isEmpty()) return styles;
+        List<String> both = new ArrayList<>(styles);
+        both.addAll(mark);
+        return both;
     }
 
     // ---- autocomplete ----------------------------------------------------

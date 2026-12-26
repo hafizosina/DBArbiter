@@ -5,6 +5,7 @@ import com.dbadmin.model.StatementResult;
 import com.dbadmin.service.DatabaseSession;
 import com.dbadmin.service.NamedParams;
 import com.dbadmin.service.NamedParams.ParsedSql;
+import com.dbadmin.service.SqlErrorSpot;
 import com.dbadmin.service.SqlSplitter;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
@@ -37,7 +38,11 @@ final class ScriptRunner {
         /** {@code session} is the one it ran on, e.g. to fetch more rows of a query. */
         void result(int number, StatementResult result, DatabaseSession session);
 
-        void failed(int number, String sql, Throwable error);
+        /**
+         * {@code statement}: as written, and where it is in the text given to {@link #run}; {@code spot}: the part
+         * of the statement the error is about, null if the database did not say.
+         */
+        void failed(int number, SqlSplitter.Statement statement, SqlErrorSpot spot, Throwable error);
 
         /** Always called last, also after an error or Stop. */
         void finished(String summary);
@@ -84,7 +89,8 @@ final class ScriptRunner {
 
     Outcome run(String sql, ConnectionConfig config, Window owner, Listener listener) {
         if (running.get()) return Outcome.CANCELLED;
-        List<String> texts = SqlSplitter.split(sql, config.getType());
+        List<SqlSplitter.Statement> written = SqlSplitter.statements(sql, config.getType());
+        List<String> texts = written.stream().map(SqlSplitter.Statement::sql).toList();
         List<ParsedSql> statements = texts.stream().map(s -> NamedParams.parse(s, config.getType())).toList();
         if (statements.isEmpty()) return Outcome.NOTHING_TO_RUN;
         if (!RunWarning.confirm(owner, config, texts)) return Outcome.CANCELLED;
@@ -105,13 +111,13 @@ final class ScriptRunner {
         listener.started(config, statements.size(), bound);
         sessions.withSession(config, session -> {
             runningSession = session;
-            runNext(session, statements, bound, 0, System.nanoTime());
+            runNext(session, written, statements, bound, 0, System.nanoTime());
         }, ex -> finish("Could not connect: " + ex.getMessage()));
         return Outcome.STARTED;
     }
 
-    private void runNext(DatabaseSession session, List<ParsedSql> statements, Map<String, String> values,
-                         int index, long startNanos) {
+    private void runNext(DatabaseSession session, List<SqlSplitter.Statement> written, List<ParsedSql> statements,
+                         Map<String, String> values, int index, long startNanos) {
         if (cancelRequested) {
             finish("Stopped after " + index + " of " + statements.size() + " statement(s).");
             return;
@@ -127,10 +133,11 @@ final class ScriptRunner {
         Async.run(session, () -> session.execute(sql, params, FETCH_SIZE), result -> {
             if (runningSession != session) return;
             listener.result(index + 1, result, session);
-            runNext(session, statements, values, index + 1, startNanos);
+            runNext(session, written, statements, values, index + 1, startNanos);
         }, ex -> {
             if (runningSession != session) return;
-            listener.failed(index + 1, sql, ex);
+            SqlSplitter.Statement statement = written.get(index);
+            listener.failed(index + 1, statement, SqlErrorSpot.find(ex, statement.sql(), statements.get(index)), ex);
             finish(cancelRequested ? "Stopped." : "Stopped at the first error.");
         });
     }

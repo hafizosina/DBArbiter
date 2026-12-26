@@ -5,6 +5,8 @@ import com.dbadmin.model.StatementResult;
 import com.dbadmin.service.DatabaseSession;
 import com.dbadmin.service.ScriptBindings;
 import com.dbadmin.service.ScriptFolder;
+import com.dbadmin.service.SqlErrorSpot;
+import com.dbadmin.service.SqlSplitter;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.beans.property.ReadOnlyBooleanProperty;
@@ -16,19 +18,22 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.ComboBox;
+import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.MenuItem;
 import javafx.scene.control.Separator;
 import javafx.scene.control.SplitPane;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
-import javafx.scene.control.TextArea;
 import javafx.scene.control.ToolBar;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.BorderPane;
 import javafx.stage.Window;
 import javafx.util.Duration;
+import org.fxmisc.flowless.VirtualizedScrollPane;
+import org.fxmisc.richtext.CodeArea;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -54,9 +59,9 @@ class ScriptTab extends Tab implements UnsavedWork {
     /** The same editor and runner as a table's query box; this tab adds saving and results tabs. */
     private final SqlEditor editor;
     private final ScriptRunner runner;
-    private final TextArea messages = new TextArea();
+    private final CodeArea messages = new CodeArea();
     private final TabPane results = new TabPane();
-    private final Tab messagesTab = new Tab("Messages", messages);
+    private final Tab messagesTab = new Tab("Messages", new VirtualizedScrollPane<>(messages));
     private final Button runButton = new Button("▶ Run");
     private final Button runAllButton = new Button("▶▶ Run All");
     private final Button stopButton = new Button("■ Stop");
@@ -126,7 +131,12 @@ class ScriptTab extends Tab implements UnsavedWork {
         setOnSelectionChanged(e -> editor.hidePopup());
 
         messages.setEditable(false);
-        messages.getStyleClass().add("sql-messages");
+        messages.getStyleClass().addAll("sql-editor", "sql-messages");
+        MenuItem copy = new MenuItem("Copy");
+        copy.setOnAction(e -> messages.copy());
+        MenuItem selectAll = new MenuItem("Select All");
+        selectAll.setOnAction(e -> messages.selectAll());
+        messages.setContextMenu(new ContextMenu(copy, selectAll));
         messagesTab.setClosable(false);
         results.getTabs().add(messagesTab);
         results.getStyleClass().add("sub-tabs");
@@ -268,7 +278,7 @@ class ScriptTab extends Tab implements UnsavedWork {
         return true;
     }
 
-    private void run(String sql) {
+    private void run(SqlSplitter.Statement text) {
         if (!confirmDiscardResultEdits()) return;
         ConnectionConfig config = connection.getValue();
         if (config == null) {
@@ -279,15 +289,23 @@ class ScriptTab extends Tab implements UnsavedWork {
         }
         if (runner.runningProperty().get()) return;
         if (boundId != null && !boundId.equals(config.getId()) && !confirmOtherConnection(config)) return;
-        if (runner.run(sql, config, window(), new Results()) == ScriptRunner.Outcome.NOTHING_TO_RUN) {
+        if (runner.run(text.sql(), config, window(), new Results(text.start())) == ScriptRunner.Outcome.NOTHING_TO_RUN) {
             log("Nothing to run.");
         }
     }
 
     /** Shows a run as a log in Messages plus one tab per result set. */
     private class Results implements ScriptRunner.Listener {
+        /** Where the text that runs starts in the editor. */
+        private final int offset;
+
+        Results(int offset) {
+            this.offset = offset;
+        }
+
         @Override
         public void started(ConnectionConfig config, int statements, Map<String, String> values) {
+            editor.clearError();
             results.getTabs().retainAll(messagesTab);
             messages.clear();
             results.getSelectionModel().select(messagesTab);
@@ -301,14 +319,18 @@ class ScriptTab extends Tab implements UnsavedWork {
         }
 
         @Override
-        public void failed(int number, String sql, Throwable error) {
-            log("Statement " + number + " failed: " + error.getMessage() + "\n    " + abbreviate(sql));
+        public void failed(int number, SqlSplitter.Statement statement, SqlErrorSpot spot, Throwable error) {
+            String where = editor.showError(offset, statement, spot);
+            String message = where.isEmpty() ? error.getMessage() : SqlErrorSpot.messageWithoutPosition(error);
+            logError("Statement " + number + " failed" + where + ": " + message);
+            messages.appendText("    " + abbreviate(statement.sql()) + "\n");
             results.getSelectionModel().select(messagesTab);
         }
 
         @Override
         public void finished(String summary) {
-            log(summary);
+            if (summary.startsWith("Could not connect")) logError(summary);
+            else log(summary);
         }
     }
 
@@ -356,6 +378,15 @@ class ScriptTab extends Tab implements UnsavedWork {
 
     private void log(String line) {
         messages.appendText("[" + LocalTime.now().format(TIME) + "] " + line + "\n");
+        messages.moveTo(messages.getLength());
+        messages.requestFollowCaret();
+    }
+
+    /** A line of Messages in red. */
+    private void logError(String line) {
+        int start = messages.getLength();
+        log(line);
+        messages.setStyle(start, messages.getLength(), List.of("log-error"));
     }
 
     private static String abbreviate(String sql) {

@@ -12,8 +12,11 @@ import java.util.List;
  */
 public final class NamedParams {
 
-    /** The rewritten SQL and the parameter name for each '?', in order (a name repeats if used twice). */
-    public record ParsedSql(String sql, List<String> names) {
+    /**
+     * The rewritten SQL and the parameter name for each '?', in order (a name repeats if used twice);
+     * {@code starts}: where each parameter's ':' is in the original SQL.
+     */
+    public record ParsedSql(String sql, List<String> names, List<Integer> starts) {
     }
 
     private NamedParams() {
@@ -22,6 +25,7 @@ public final class NamedParams {
     public static ParsedSql parse(String sql, DbType type) {
         StringBuilder out = new StringBuilder(sql.length());
         List<String> names = new ArrayList<>();
+        List<Integer> starts = new ArrayList<>();
         for (SqlLexer.Token t : SqlLexer.tokens(sql, type)) {
             if (t.kind() != SqlLexer.Kind.CODE) {
                 out.append(sql, t.start(), t.end());
@@ -38,6 +42,7 @@ public final class NamedParams {
                     int end = i + 2;
                     while (end < t.end() && isNamePart(sql.charAt(end))) end++;
                     names.add(sql.substring(i + 1, end));
+                    starts.add(i);
                     out.append('?');
                     i = end;
                 } else {
@@ -46,7 +51,7 @@ public final class NamedParams {
                 }
             }
         }
-        return new ParsedSql(out.toString(), names);
+        return new ParsedSql(out.toString(), names, starts);
     }
 
     private static boolean isNameStart(char c) {

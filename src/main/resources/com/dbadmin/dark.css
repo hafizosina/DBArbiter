@@ -27,7 +27,10 @@
 .sql-editor .text { -fx-fill: #bcbec4; }
 .sql-editor .lineno { -fx-background-color: #2b2d30; -fx-text-fill: #6f737a; }
 .sql-editor .caret { -fx-stroke: #e0e0e0; }
-.sql-editor .selection { -fx-fill: #214283; }
+.sql-editor .selection { -fx-fill: #2a55a0; }
+.sql-editor .error-line { -fx-background-color: #3a2426; }
+.styled-text-area .error-mark { -rtfx-background-color: #7a2e33; -rtfx-underline-color: #ff7b72; -rtfx-underline-width: 2px; }
+.sql-messages .log-error { -fx-fill: #ff7b72; -fx-font-weight: bold; }
 .sql-editor .sql-keyword { -fx-fill: #cf8e6d; }
 .sql-editor .sql-type { -fx-fill: #56b6c2; }
 .sql-editor .sql-string { -fx-fill: #6aab73; }

@@ -6,6 +6,7 @@ import com.dbadmin.model.StatementResult;
 import com.dbadmin.model.TableData;
 import com.dbadmin.model.TableRef;
 import com.dbadmin.service.DatabaseSession;
+import com.dbadmin.service.SqlErrorSpot;
 import com.dbadmin.service.SqlSplitter;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -550,9 +551,10 @@ class TableTab extends Tab implements UnsavedWork {
         runQuery(queryEditor.statementToRun());
     }
 
-    private void runQuery(String text) {
+    private void runQuery(SqlSplitter.Statement text) {
         if (!dataView.confirmDiscard()) return;
-        String sql = text.strip();
+        queryEditor.clearError();
+        String sql = text.sql().strip();
         if (sql.isEmpty() || normalize(sql).equals(normalize(defaultQuery))) {
             customMode = false;
             queryMessage.setText("");
@@ -561,7 +563,7 @@ class TableTab extends Tab implements UnsavedWork {
             loadPage();
             return;
         }
-        if (runner.run(sql, session.getConfig(), getTabPane().getScene().getWindow(), new GridResults())
+        if (runner.run(text.sql(), session.getConfig(), getTabPane().getScene().getWindow(), new GridResults(text.start()))
                 == ScriptRunner.Outcome.NOTHING_TO_RUN) {
             queryMessage.setText("Nothing to run.");
         }
@@ -569,7 +571,13 @@ class TableTab extends Tab implements UnsavedWork {
 
     /** Shows a run of the query box in the data grid: the last result set, or the error. */
     private class GridResults implements ScriptRunner.Listener {
+        /** Where the text that runs starts in the query box. */
+        private final int offset;
         private int statements;
+
+        GridResults(int offset) {
+            this.offset = offset;
+        }
 
         @Override
         public void started(ConnectionConfig config, int statements, Map<String, String> values) {
@@ -596,10 +604,12 @@ class TableTab extends Tab implements UnsavedWork {
         }
 
         @Override
-        public void failed(int number, String sql, Throwable error) {
+        public void failed(int number, SqlSplitter.Statement statement, SqlErrorSpot spot, Throwable error) {
+            String where = queryEditor.showError(offset, statement, spot);
+            String message = where.isEmpty() ? error.getMessage() : SqlErrorSpot.messageWithoutPosition(error) + where;
             dataGrid.getItems().clear();
-            dataGrid.setPlaceholder(errorLabel(statements > 1
-                    ? new Exception("Statement " + number + ": " + error.getMessage()) : error));
+            dataGrid.setPlaceholder(errorLabel(
+                    new Exception((statements > 1 ? "Statement " + number + ": " : "") + message)));
             pageInfo.setText("Error");
         }
 
