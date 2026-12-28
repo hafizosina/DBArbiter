@@ -73,7 +73,7 @@ class ScreenPiecesTest {
             strip.show(new Tab("plain"));
             strip.show(new Work("unsaved", true));
             strip.show(new Work("never asked", false));
-            assertFalse(strip.confirmCloseAll(), "Cancel on one keeps the app open");
+            assertFalse(strip.confirmCloseAll(scripts -> null), "Cancel on one keeps the app open");
             assertEquals(List.of("saved", "unsaved"), asked, "stops at the one kept open");
         });
     }

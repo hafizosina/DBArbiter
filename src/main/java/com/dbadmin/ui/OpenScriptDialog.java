@@ -1,6 +1,7 @@
 package com.dbadmin.ui;
 
 import com.dbadmin.model.ConnectionConfig;
+import com.dbadmin.service.AutoSaves;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.collections.FXCollections;
 import javafx.collections.transformation.FilteredList;
@@ -19,6 +20,9 @@ import javafx.scene.control.SplitPane;
 import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
@@ -44,7 +48,7 @@ import java.util.stream.Stream;
 
 /**
  * In-app "Open Script" dialog: connections on the left, the scripts saved for the selected
- * connection on the right. Scripts in the Script folder that belong to no existing connection
+ * connection on the right, either the ones the user saved or the auto-saved ones. Scripts in the Script folder that belong to no existing connection
  * are listed under "Not linked". The result is the chosen script files.
  */
 class OpenScriptDialog extends Dialog<List<Path>> {
@@ -54,17 +58,24 @@ class OpenScriptDialog extends Dialog<List<Path>> {
 
     /** A left-hand entry: a connection, or null for "Not linked". */
     private record Source(ConnectionConfig connection, List<Script> scripts) {
+        List<Script> scripts(boolean auto) {
+            return scripts.stream().filter(s -> s.auto() == auto).toList();
+        }
     }
 
-    private record Script(Path path, String folder, FileTime modified) {
+    /** {@code folder}: for an auto-saved script, how its text starts (its name says nothing). */
+    private record Script(Path path, String folder, FileTime modified, boolean auto) {
     }
 
     private final TableView<Script> table = new TableView<>();
     private final TextField search = new TextField();
     private FilteredList<Script> shown;
+    private final ToggleButton savedButton = new ToggleButton("Saved");
+    private final ToggleButton autoButton = new ToggleButton("Auto-saved");
+    private final TableColumn<Script, String> folder = new TableColumn<>("Folder");
 
     OpenScriptDialog(Window owner, List<ConnectionConfig> connections, Map<Path, String> bindings,
-                     Path scriptDir, ConnectionConfig preferred) {
+                     Path scriptDir, AutoSaves autoSaves, ConnectionConfig preferred) {
         initOwner(owner);
         // kept: while shown inside the main window, getDialogPane() returns a placeholder (see InAppDialogs)
         DialogPane pane = getDialogPane();
@@ -72,7 +83,7 @@ class OpenScriptDialog extends Dialog<List<Path>> {
         setHeaderText(null);
         setResizable(true);
 
-        Map<String, Source> sources = collect(connections, bindings, scriptDir);
+        Map<String, Source> sources = collect(connections, bindings, scriptDir, autoSaves);
         ListView<Source> left = new ListView<>(FXCollections.observableArrayList(sources.values()));
         left.setCellFactory(lv -> new SourceCell());
         left.setPrefWidth(230);
@@ -81,7 +92,6 @@ class OpenScriptDialog extends Dialog<List<Path>> {
         TableColumn<Script, String> name = new TableColumn<>("Script");
         name.setCellValueFactory(c -> new ReadOnlyStringWrapper(c.getValue().path().getFileName().toString()));
         name.setPrefWidth(240);
-        TableColumn<Script, String> folder = new TableColumn<>("Folder");
         folder.setCellValueFactory(c -> new ReadOnlyStringWrapper(c.getValue().folder()));
         folder.setPrefWidth(110);
         TableColumn<Script, String> modified = new TableColumn<>("Modified");
@@ -104,7 +114,25 @@ class OpenScriptDialog extends Dialog<List<Path>> {
 
         search.setPromptText("Filter scripts…");
         search.textProperty().addListener((o, a, text) -> applyFilter());
-        VBox right = new VBox(6, search, table);
+        ToggleGroup kind = new ToggleGroup();
+        savedButton.setToggleGroup(kind);
+        autoButton.setToggleGroup(kind);
+        savedButton.getStyleClass().add("left-pill");
+        autoButton.getStyleClass().add("right-pill");
+        autoButton.setTooltip(new Tooltip("Scripts not saved under a name yet: the last " + AutoSaves.LIMIT + " of each connection"));
+        savedButton.setSelected(true);
+        kind.selectedToggleProperty().addListener((o, before, now) -> {
+            if (now == null) { // one of the two is always on
+                kind.selectToggle(before);
+                return;
+            }
+            left.refresh(); // the counts
+            showScripts(left.getSelectionModel().getSelectedItem());
+        });
+        HBox.setHgrow(search, Priority.ALWAYS);
+        HBox top = new HBox(8, new HBox(savedButton, autoButton), search);
+        top.setAlignment(Pos.CENTER_LEFT);
+        VBox right = new VBox(6, top, table);
         VBox.setVgrow(table, Priority.ALWAYS);
 
         SplitPane split = new SplitPane(left, right);
@@ -136,9 +164,16 @@ class OpenScriptDialog extends Dialog<List<Path>> {
     }
 
     private void showScripts(Source source) {
-        shown = new FilteredList<>(FXCollections.observableArrayList(source == null ? List.of() : source.scripts()));
+        boolean auto = autoButton.isSelected();
+        int saved = source == null ? 0 : source.scripts(false).size();
+        savedButton.setText("Saved (" + saved + ")");
+        autoButton.setText("Auto-saved (" + (source == null ? 0 : source.scripts().size() - saved) + ")");
+        folder.setText(auto ? "Starts with" : "Folder");
+        table.getColumns().get(0).setPrefWidth(auto ? 100 : 240);
+        folder.setPrefWidth(auto ? 300 : 110);
+        shown = new FilteredList<>(FXCollections.observableArrayList(source == null ? List.of() : source.scripts(auto)));
         table.setItems(shown);
-        table.setPlaceholder(new Label(source != null && source.connection() == null
+        table.setPlaceholder(new Label(auto ? "No auto-saved scripts" : source != null && source.connection() == null
                 ? "No unlinked scripts in the Script folder"
                 : "No scripts saved for this connection"));
         applyFilter();
@@ -148,12 +183,14 @@ class OpenScriptDialog extends Dialog<List<Path>> {
     private void applyFilter() {
         if (shown == null) return;
         String f = search.getText() == null ? "" : search.getText().trim().toLowerCase(Locale.ROOT);
-        shown.setPredicate(s -> f.isEmpty() || s.path().getFileName().toString().toLowerCase(Locale.ROOT).contains(f));
+        shown.setPredicate(s -> f.isEmpty() || s.path().getFileName().toString().toLowerCase(Locale.ROOT).contains(f)
+                || s.auto() && s.folder().toLowerCase(Locale.ROOT).contains(f));
         if (table.getSelectionModel().getSelectedItem() == null) table.getSelectionModel().selectFirst();
     }
 
     /** Groups existing script files by connection; files of deleted connections and unbound files go to "Not linked". */
-    private static Map<String, Source> collect(List<ConnectionConfig> connections, Map<Path, String> bindings, Path scriptDir) {
+    private static Map<String, Source> collect(List<ConnectionConfig> connections, Map<Path, String> bindings, Path scriptDir,
+                                               AutoSaves autoSaves) {
         Map<String, Source> sources = new LinkedHashMap<>();
         for (ConnectionConfig c : connections) sources.put(c.getId(), new Source(c, new ArrayList<>()));
         Source unlinked = new Source(null, new ArrayList<>());
@@ -163,14 +200,14 @@ class OpenScriptDialog extends Dialog<List<Path>> {
             if (!Files.isRegularFile(path)) return; // moved or deleted outside the app
             seen.add(path.toAbsolutePath().normalize());
             Source s = sources.get(id);
-            (s != null ? s : unlinked).scripts().add(script(path, scriptDir));
+            (s != null ? s : unlinked).scripts().add(script(path, scriptDir, autoSaves));
         });
         if (scriptDir != null && Files.isDirectory(scriptDir)) {
             try (Stream<Path> files = Files.walk(scriptDir, 4)) {
                 files.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".sql"))
                         .filter(Files::isRegularFile)
                         .filter(p -> !seen.contains(p.toAbsolutePath().normalize()))
-                        .forEach(p -> unlinked.scripts().add(script(p, scriptDir)));
+                        .forEach(p -> unlinked.scripts().add(script(p, scriptDir, autoSaves)));
             } catch (IOException ignored) {
                 // unreadable folder: only linked scripts are listed
             }
@@ -183,7 +220,17 @@ class OpenScriptDialog extends Dialog<List<Path>> {
         return sources;
     }
 
-    private static Script script(Path path, Path scriptDir) {
+    /** The first line of a script with something on it, "" if it cannot be read. */
+    private static String firstLine(Path file) {
+        try (Stream<String> lines = Files.lines(file)) {
+            String line = lines.map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("");
+            return line.length() > 200 ? line.substring(0, 200) : line;
+        } catch (IOException | java.io.UncheckedIOException e) {
+            return "";
+        }
+    }
+
+    private static Script script(Path path, Path scriptDir, AutoSaves autoSaves) {
         Path abs = path.toAbsolutePath().normalize();
         Path parent = abs.getParent();
         String folder;
@@ -199,10 +246,11 @@ class OpenScriptDialog extends Dialog<List<Path>> {
         } catch (IOException e) {
             modified = null;
         }
-        return new Script(abs, folder, modified);
+        boolean auto = autoSaves.contains(abs);
+        return new Script(abs, auto ? firstLine(abs) : folder, modified, auto);
     }
 
-    private static class SourceCell extends ListCell<Source> {
+    private class SourceCell extends ListCell<Source> {
         private final StackPane icon = new StackPane();
         private final Label name = new Label();
         private final Label count = new Label();
@@ -229,7 +277,7 @@ class OpenScriptDialog extends Dialog<List<Path>> {
             icon.getChildren().setAll(unlinked ? new Label("?") : DbIcons.connection(s.connection().getType(), false));
             name.setText(unlinked ? "Not linked" : s.connection().getName());
             name.setStyle(unlinked ? "-fx-font-style: italic;" : "");
-            count.setText(String.valueOf(s.scripts().size()));
+            count.setText(String.valueOf(s.scripts(autoButton.isSelected()).size()));
             setGraphic(box);
         }
     }

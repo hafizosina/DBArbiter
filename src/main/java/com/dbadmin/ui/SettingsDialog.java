@@ -148,8 +148,7 @@ class SettingsDialog extends Dialog<AppSettings> {
         javafx.scene.control.CheckBox reopen = new javafx.scene.control.CheckBox("Open the tabs that were open last time");
         reopen.setSelected(edited.isReopenTabs());
         reopen.selectedProperty().addListener((o, a, on) -> edited.setReopenTabs(on));
-        Label reopenHint = new Label("Saved scripts, tables (their connection connects again) and saved compares. A script never"
-                + " saved is not kept.");
+        Label reopenHint = new Label("Scripts (auto-saved ones too), tables (their connection connects again) and saved compares.");
         reopenHint.getStyleClass().add("hint-small");
         reopenHint.setWrapText(true);
         VBox page = new VBox(10, title, confirm, confirmHint, reopen, reopenHint);

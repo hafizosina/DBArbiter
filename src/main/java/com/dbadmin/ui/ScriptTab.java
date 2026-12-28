@@ -2,12 +2,15 @@ package com.dbadmin.ui;
 
 import com.dbadmin.model.ConnectionConfig;
 import com.dbadmin.model.StatementResult;
+import com.dbadmin.service.AppLog;
+import com.dbadmin.service.AutoSaves;
 import com.dbadmin.service.DatabaseSession;
 import com.dbadmin.service.ScriptBindings;
 import com.dbadmin.service.ScriptFolder;
 import com.dbadmin.service.SqlErrorSpot;
 import com.dbadmin.service.SqlSplitter;
 import javafx.animation.KeyFrame;
+import javafx.animation.PauseTransition;
 import javafx.animation.Timeline;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.collections.ListChangeListener;
@@ -45,7 +48,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
 
-/** A SQL editor bound to a connection, with results and messages below. */
+/**
+ * A SQL editor bound to a connection, with results and messages below. A new script saves itself ({@link AutoSaves})
+ * a moment after each change, until the user saves it under a name; from then on it is only saved when asked.
+ */
 class ScriptTab extends Tab implements UnsavedWork {
 
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -68,20 +74,26 @@ class ScriptTab extends Tab implements UnsavedWork {
     private final Button formatButton = new Button("Format");
 
     private final String untitledName;
+    /** Null for a new script with nothing in it yet; in the auto-save folder until saved under a name. */
     private Path file;
+    private final AutoSaves autoSaves;
+    private final PauseTransition autoSaveSoon = new PauseTransition(Duration.seconds(1));
+    private boolean autoSaveFailed;
     private boolean dirty;
 
     ScriptTab(String untitledName, Path file, String content,
               ObservableList<ConnectionConfig> connections, ConnectionConfig initial,
-              SessionProvider sessions, SqlCompleter completer, ScriptBindings bindings) {
+              SessionProvider sessions, SqlCompleter completer, ScriptBindings bindings,
+              AutoSaves autoSaves) {
         this.untitledName = untitledName;
         this.file = file;
+        this.autoSaves = autoSaves;
         setGraphic(TabBadge.of(TabBadge.Kind.SCRIPT));
         this.editor = new SqlEditor(completer, sessions, connection::getValue, this::runStatement);
         this.runner = new ScriptRunner(sessions, completer);
         runner.describedAs(() -> "Script " + displayName() + (connection.getValue() == null ? "" : " · " + connection.getValue().getName()));
         this.bindings = bindings;
-        this.boundId = file == null ? null : bindings.connectionFor(file);
+        this.boundId = isAutoSaved() ? null : bindings.connectionFor(file);
 
         connection.setItems(connections);
         connection.setValue(initial);
@@ -114,6 +126,7 @@ class ScriptTab extends Tab implements UnsavedWork {
         Label mode = new Label();
         connection.valueProperty().addListener((o, a, c) -> {
             showMode(mode, c);
+            if (isAutoSaved() && file != null && c != null) autoSaves.bind(file, c.getId()); // goes with its connection
             updateBindingWarning();
             updateTitle();
             editor.connectionChanged();
@@ -127,7 +140,15 @@ class ScriptTab extends Tab implements UnsavedWork {
         updateBindingWarning();
 
         editor.setText(content);
-        editor.area().textProperty().addListener((o, a, b) -> setDirty(true));
+        editor.area().textProperty().addListener((o, a, b) -> {
+            setDirty(true);
+            if (isAutoSaved()) autoSaveSoon.playFromStart();
+        });
+        autoSaveSoon.setOnFinished(e -> autoSave());
+        if (file == null && !content.isBlank()) { // e.g. a generated script
+            dirty = true;
+            autoSaveSoon.play();
+        }
         setOnSelectionChanged(e -> editor.hidePopup());
 
         messages.setEditable(false);
@@ -156,7 +177,12 @@ class ScriptTab extends Tab implements UnsavedWork {
         setOnCloseRequest(e -> {
             if (!confirmClose()) e.consume();
         });
-        setOnClosed(e -> stop());
+        setOnClosed(e -> {
+            stop();
+            autoSaveSoon.stop();
+            // while open it was kept even over the limit
+            if (isAutoSaved()) autoSaves.prune(connectionId());
+        });
         updateTitle();
     }
 
@@ -217,7 +243,7 @@ class ScriptTab extends Tab implements UnsavedWork {
         return runner.runningProperty();
     }
 
-    /** The file this script was opened from or saved to; null if never saved. */
+    /** The file this script was opened from, saved to or auto-saved to; null for a new one still empty. */
     Path file() {
         return file;
     }
@@ -246,7 +272,7 @@ class ScriptTab extends Tab implements UnsavedWork {
         setDirty(true);
     }
 
-    /** "Untitled-3" for a script never saved. */
+    /** "Auto-3" for a script not saved under a name. */
     String untitledName() {
         return untitledName;
     }
@@ -288,6 +314,7 @@ class ScriptTab extends Tab implements UnsavedWork {
             return;
         }
         if (runner.runningProperty().get()) return;
+        if (isAutoSaved()) autoSave();
         if (boundId != null && !boundId.equals(config.getId()) && !confirmOtherConnection(config)) return;
         if (runner.run(text.sql(), config, window(), new Results(text.start())) == ScriptRunner.Outcome.NOTHING_TO_RUN) {
             log("Nothing to run.");
@@ -400,9 +427,41 @@ class ScriptTab extends Tab implements UnsavedWork {
         return Files.readString(path, StandardCharsets.UTF_8);
     }
 
-    /** Saves to the current file, asking for one if the script is new. Returns false if not saved. */
+    /** True until the script is saved under a name. */
+    private boolean isAutoSaved() {
+        return file == null || autoSaves.contains(file);
+    }
+
+    private String connectionId() {
+        return connection.getValue() == null ? null : connection.getValue().getId();
+    }
+
+    /** Writes the auto-save file if something changed; an empty script gets none. False if it could not be written. */
+    private boolean autoSave() {
+        autoSaveSoon.stop();
+        if (!isAutoSaved() || text().isBlank()) return true;
+        if (!dirty && file != null && Files.exists(file)) return true;
+        try {
+            file = autoSaves.save(file, untitledName, text(), connectionId());
+            autoSaveFailed = false;
+            dirty = false;
+            updateTitle();
+            return true;
+        } catch (IOException | UncheckedIOException e) {
+            if (!autoSaveFailed) {
+                log("Could not auto-save the script: " + e);
+                AppLog.get(ScriptTab.class).warning("Could not auto-save " + displayName() + ": " + e);
+            }
+            autoSaveFailed = true;
+            dirty = true;
+            updateTitle();
+            return false;
+        }
+    }
+
+    /** Saves to the current file; a script not saved under a name yet asks for one. Returns false if not saved. */
     boolean save() {
-        return file == null ? saveAs() : writeTo(file);
+        return isAutoSaved() ? saveAs() : writeTo(file);
     }
 
     boolean saveAs() {
@@ -412,15 +471,22 @@ class ScriptTab extends Tab implements UnsavedWork {
         } catch (UncheckedIOException e) {
             home = Path.of(System.getProperty("user.home"));
         }
-        Path start = file != null && file.getParent() != null ? file.getParent() : home;
-        SaveScriptDialog dialog = new SaveScriptDialog(window(), home, start, connection.getItems(), bindings.all(),
-                connection.getValue(), file == null ? null : file.getFileName().toString(), this::defaultFileName);
+        Path start = !isAutoSaved() && file.getParent() != null ? file.getParent() : home;
+        SaveScriptDialog dialog = new SaveScriptDialog(window(), home, start, autoSaves, connection.getItems(), bindings.all(),
+                connection.getValue(), isAutoSaved() ? null : file.getFileName().toString(), this::defaultFileName);
         SaveScriptDialog.Target target = InAppDialogs.showAndWait(dialog).orElse(null);
-        if (target == null) return false;
+        return target != null && saveTo(target);
+    }
+
+    /** Saves under the chosen name; an auto-saved script moves there and is saved only when asked from now on. */
+    boolean saveTo(SaveScriptDialog.Target target) {
         // the script now belongs to the connection chosen in the dialog
         if (connection.getValue() != target.connection()) connection.setValue(target.connection());
         if (!writeTo(target.file())) return false;
+        Path autoSaved = isAutoSaved() ? file : null;
         file = target.file();
+        autoSaveSoon.stop();
+        if (autoSaved != null) autoSaves.delete(autoSaved);
         updateTitle();
         return true;
     }
@@ -463,10 +529,29 @@ class ScriptTab extends Tab implements UnsavedWork {
         }
     }
 
+    /**
+     * The part of closing that needs no question about the script: asks about cell edits in the results, and writes
+     * an auto-saved script. False if the user cancelled; {@link #isDirty} then says whether the script is still unsaved.
+     */
+    boolean prepareClose() {
+        if (!confirmDiscardResultEdits()) return false;
+        if (isAutoSaved()) {
+            if (text().isBlank()) { // nothing to keep
+                autoSaveSoon.stop();
+                if (file != null) autoSaves.delete(file);
+                file = null;
+                dirty = false;
+            } else {
+                autoSave();
+            }
+        }
+        return true;
+    }
+
     /** Asks about unsaved changes. Returns false if the user cancelled. */
     @Override
     public boolean confirmClose() {
-        if (!confirmDiscardResultEdits()) return false;
+        if (!prepareClose()) return false;
         if (!dirty) return true;
         getTabPane().getSelectionModel().select(this);
         ButtonType save = new ButtonType("Save", ButtonBar.ButtonData.YES);
@@ -487,15 +572,18 @@ class ScriptTab extends Tab implements UnsavedWork {
     }
 
     String displayName() {
-        return file != null ? file.getFileName().toString() : untitledName;
+        if (file == null) return untitledName;
+        String name = file.getFileName().toString();
+        return isAutoSaved() ? name.replaceFirst("\\.sql$", "") : name;
     }
 
     /** "*name · conn": the first 4 characters of the connection, so the tab says where it runs and stays short (the tooltip has it all). */
     private void updateTitle() {
         ConnectionConfig c = connection.getValue();
         String on = c == null ? "" : " · " + shortName(c.getName());
-        setText((dirty ? "*" : "") + displayName() + on);
-        setTooltip(new Tooltip((file != null ? file.toString() : "Unsaved script") + (c == null ? "" : "\nConnection: " + c.getName())));
+        // an auto-saved script is saved a moment later anyway
+        setText((dirty && (!isAutoSaved() || autoSaveFailed) ? "*" : "") + displayName() + on);
+        setTooltip(new Tooltip((file == null ? "New script" : isAutoSaved() ? "Auto-saved: " + file + "\nSave (Ctrl+S) keeps it under a name" : file.toString()) + (c == null ? "" : "\nConnection: " + c.getName())));
     }
 
     /** The first 4 characters (leading spaces dropped). */

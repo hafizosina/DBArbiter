@@ -34,7 +34,7 @@ public class ScriptBindings {
         this(Path.of(System.getProperty("user.home"), ".dbadmin", "scripts.json"), ScriptFolder.defaultDir());
     }
 
-    ScriptBindings(Path file, Path scriptDir) {
+    public ScriptBindings(Path file, Path scriptDir) {
         this.file = file;
         this.scriptDir = scriptDir.toAbsolutePath().normalize();
         if (Files.exists(file)) {
@@ -63,6 +63,15 @@ public class ScriptBindings {
 
     public void bind(Path script, String connectionId) {
         connectionByScript.put(key(script), connectionId);
+        write();
+    }
+
+    /** Forgets a script, e.g. one that was deleted. */
+    public void unbind(Path script) {
+        if (connectionByScript.remove(key(script)) != null) write();
+    }
+
+    private void write() {
         try {
             JsonFiles.write(mapper, file, connectionByScript, false);
         } catch (IOException e) {

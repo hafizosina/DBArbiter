@@ -7,6 +7,7 @@ import com.dbadmin.service.ConnectionStore;
 import com.dbadmin.service.DatabaseSession;
 import com.dbadmin.service.ScriptBindings;
 import com.dbadmin.service.ScriptFolder;
+import com.dbadmin.service.AutoSaves;
 import com.dbadmin.service.SessionManager;
 import com.dbadmin.service.compare.CompareReportFiles;
 import javafx.application.Platform;
@@ -65,6 +66,7 @@ public class MainWindow implements SessionProvider {
     private SplitPane mainSplit;
     private double navigatorDivider = 0.25;
     private final ScriptBindings scriptBindings = new ScriptBindings();
+    private final AutoSaves autoSaves = new AutoSaves(ScriptFolder.defaultDir(), scriptBindings, this::openScriptFiles);
 
     /** Display order; names are only labels, the id is what identifies a connection. */
     private static final Comparator<ConnectionConfig> BY_NAME = Comparator
@@ -859,7 +861,7 @@ public class MainWindow implements SessionProvider {
         public void openScript(Path file, ConnectionConfig connection) {
             try {
                 openScriptTab(new ScriptTab(file.getFileName().toString(), file, ScriptTab.read(file), connections, connection,
-                        MainWindow.this, completer, scriptBindings));
+                        MainWindow.this, completer, scriptBindings, autoSaves));
             } catch (IOException e) {
                 error("Could not open " + file, e);
             }
@@ -965,11 +967,13 @@ public class MainWindow implements SessionProvider {
     public void newScript(ConnectionConfig c, String content) {
         List<String> open = tabs.getTabs().stream()
                 .filter(t -> t instanceof ScriptTab).map(t -> ((ScriptTab) t).displayName()).toList();
-        // "Untitled-n" until saved; the Save dialog suggests the file name for the connection
-        int n = 1;
-        while (open.contains("Untitled-" + n)) n++;
-        String name = "Untitled-" + n;
-        openScriptTab(new ScriptTab(name, null, content, connections, c, this, completer, scriptBindings));
+        // auto-saved as "Auto-n" until saved; the Save dialog suggests the file name for the connection
+        openScriptTab(new ScriptTab(autoSaves.nextName(open), null, content, connections, c, this, completer, scriptBindings, autoSaves));
+    }
+
+    private List<Path> openScriptFiles() {
+        return tabs.getTabs().stream().filter(t -> t instanceof ScriptTab st && st.file() != null)
+                .map(t -> ((ScriptTab) t).file()).toList();
     }
 
     private void openScript() {
@@ -978,7 +982,7 @@ public class MainWindow implements SessionProvider {
 
     private void openScript(ConnectionConfig c) {
         openScripts(InAppDialogs.showAndWait(new OpenScriptDialog(stage, connections, scriptBindings.all(),
-                scriptDir(), c)).orElse(List.of()));
+                scriptDir(), autoSaves, c)).orElse(List.of()));
     }
 
     /** The most recently saved script linked to a connection that still exists on disk, if any. */
@@ -1002,7 +1006,7 @@ public class MainWindow implements SessionProvider {
 
     /**
      * Before the window closes: "Close DBArbiter?" when that is set (Cancel the default), then every tab with unsaved
-     * work; then the open tabs are written down for the next start (or forgotten when that setting is off).
+     * work (the scripts in one question); then the open tabs are written down for the next start (or forgotten when that setting is off).
      */
     private boolean confirmExit() {
         if (Themes.settings().isConfirmExit()) {
@@ -1014,7 +1018,7 @@ public class MainWindow implements SessionProvider {
             ((Button) ask.getDialogPane().lookupButton(ButtonType.CANCEL)).setDefaultButton(true);
             if (InAppDialogs.showAndWait(ask).orElse(ButtonType.CANCEL) != close) return false;
         }
-        if (!tabStrip.confirmCloseAll()) return false;
+        if (!tabStrip.confirmCloseAll(scripts -> tabStrip.askAboutScripts(stage, scripts))) return false;
         openTabsStore.save(Themes.settings().isReopenTabs() ? openTabs() : List.of());
         return true;
     }
@@ -1100,12 +1104,14 @@ public class MainWindow implements SessionProvider {
             String connectionId = st.connection() == null ? null : st.connection().getId();
             closedTabs.add(st.displayName(), () -> {
                 ConnectionConfig c = connectionById(connectionId);
-                if (file != null && !unsaved) {
+                // an auto-saved script may have been deleted since (over the limit): it comes back from its text
+                boolean deleted = autoSaves.contains(file) && !Files.isRegularFile(file);
+                if (file != null && !unsaved && !deleted) {
                     openScripts(List.of(file));
                     return;
                 }
-                ScriptTab tab = new ScriptTab(file != null ? file.getFileName().toString() : name, file, text, connections, c, this,
-                        completer, scriptBindings);
+                ScriptTab tab = new ScriptTab(file != null && !deleted ? file.getFileName().toString() : name, deleted ? null : file, text,
+                        connections, c, this, completer, scriptBindings, autoSaves);
                 openScriptTab(tab);
                 if (unsaved) tab.markUnsaved();
             });
@@ -1157,7 +1163,7 @@ public class MainWindow implements SessionProvider {
                 String boundId = scriptBindings.connectionFor(f);
                 ConnectionConfig bound = connections.stream()
                         .filter(c -> c.getId().equals(boundId)).findFirst().orElse(null);
-                openScriptTab(new ScriptTab(f.getFileName().toString(), f, content, connections, bound, this, completer, scriptBindings));
+                openScriptTab(new ScriptTab(f.getFileName().toString().replaceFirst("\\.sql$", ""), f, content, connections, bound, this, completer, scriptBindings, autoSaves));
             } catch (IOException e) {
                 error("Could not open " + f, e);
             }

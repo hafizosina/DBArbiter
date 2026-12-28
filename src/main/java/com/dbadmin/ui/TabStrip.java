@@ -2,13 +2,20 @@ package com.dbadmin.ui;
 
 import javafx.collections.ListChangeListener;
 import javafx.event.Event;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.SeparatorMenuItem;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
+import javafx.stage.Window;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * The window's tabs: showing one, the right-click menu (Close, Close Others / to the Left / to the Right, Close All),
@@ -57,12 +64,60 @@ final class TabStrip {
         if (tab.getOnClosed() != null) tab.getOnClosed().handle(new Event(Tab.CLOSED_EVENT));
     }
 
-    /** Asks every tab with unsaved work (scripts, cell edits, compares); false if one was cancelled. */
-    boolean confirmCloseAll() {
+    /**
+     * Before the window closes: asks every tab with unsaved cell edits or compares, then about all unsaved scripts
+     * together. {@code ask} gets those and returns the ones to save (the others are discarded), or null for Cancel.
+     * False if something was cancelled. Nothing is saved before every question is answered.
+     */
+    boolean confirmCloseAll(UnaryOperator<List<ScriptTab>> ask) {
+        List<ScriptTab> unsaved = new ArrayList<>();
         for (Tab t : List.copyOf(tabs.getTabs())) {
-            if (t instanceof UnsavedWork w && !w.confirmClose()) return false;
+            if (t instanceof ScriptTab script) {
+                if (!script.prepareClose()) return false;
+                if (script.isDirty()) unsaved.add(script);
+            } else if (t instanceof UnsavedWork w && !w.confirmClose()) {
+                return false;
+            }
         }
-        return true;
+        if (unsaved.isEmpty()) return true;
+        List<ScriptTab> save = ask.apply(unsaved);
+        return save != null && save.stream().allMatch(ScriptTab::save); // stops at one that could not be saved
+    }
+
+    /**
+     * Asks about the unsaved scripts: Discard All, or Save…, which then goes through them one by one (Save / Don't
+     * Save). A single script is asked about once. Returns the scripts to save, null for Cancel.
+     */
+    List<ScriptTab> askAboutScripts(Window owner, List<ScriptTab> scripts) {
+        if (scripts.size() > 1) {
+            ButtonType choose = new ButtonType("Save…", ButtonBar.ButtonData.YES);
+            ButtonType discard = new ButtonType("Discard All", ButtonBar.ButtonData.NO);
+            String names = scripts.stream().limit(10).map(s -> "• " + s.displayName()).collect(Collectors.joining("\n"));
+            if (scripts.size() > 10) names += "\n… and " + (scripts.size() - 10) + " more";
+            ButtonType answer = ask(owner, scripts.size() + " scripts have unsaved changes",
+                    names + "\n\nSave… asks for each one.", choose, discard);
+            if (answer == discard) return List.of();
+            if (answer != choose) return null;
+        }
+        List<ScriptTab> save = new ArrayList<>();
+        for (int i = 0; i < scripts.size(); i++) {
+            ScriptTab script = scripts.get(i);
+            tabs.getSelectionModel().select(script); // to see what it is about
+            ButtonType yes = new ButtonType("Save", ButtonBar.ButtonData.YES);
+            ButtonType no = new ButtonType("Don't Save", ButtonBar.ButtonData.NO);
+            String count = scripts.size() == 1 ? "" : " (" + (i + 1) + " of " + scripts.size() + ")";
+            ButtonType answer = ask(owner, "Save changes?" + count, "\"" + script.displayName() + "\" has unsaved changes.", yes, no);
+            if (answer == yes) save.add(script);
+            else if (answer != no) return null;
+        }
+        return save;
+    }
+
+    private static ButtonType ask(Window owner, String header, String text, ButtonType yes, ButtonType no) {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION, text, yes, no, ButtonType.CANCEL);
+        alert.initOwner(owner);
+        alert.setHeaderText(header);
+        return InAppDialogs.showAndWait(alert).orElse(ButtonType.CANCEL);
     }
 
     private ContextMenu menu(Tab tab) {

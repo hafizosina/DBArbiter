@@ -36,6 +36,42 @@ class SqlEditorIndentTest {
     }
 
     @Test
+    void tabWithoutSelectionTypesFourSpaces() throws Exception {
+        Fx.run(() -> {
+            CodeArea area = editor("select a").area();
+            area.moveTo(7);
+            tab(area, false);
+            assertEquals("select     a", area.getText());
+            assertEquals(11, area.getCaretPosition());
+            area.undo();
+            assertEquals("select a", area.getText());
+        });
+    }
+
+    /** Presses Enter with the caret or selection given; the text after it, "|" at the caret. */
+    private static String enter(String text, int from, int to) {
+        CodeArea area = editor(text).area();
+        area.selectRange(from, to);
+        area.fireEvent(new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+        String after = area.getText();
+        int caret = area.getCaretPosition();
+        area.undo();
+        assertEquals(text, area.getText(), "one undo step");
+        return after.substring(0, caret) + "|" + after.substring(caret);
+    }
+
+    @Test
+    void enterKeepsTheIndentOfTheLine() throws Exception {
+        Fx.run(() -> {
+            assertEquals("a\n    b,\n    |", enter("a\n    b,", 8, 8));
+            assertEquals("\t  b\n\t  |c", enter("\t  bc", 4, 4)); // tabs too, in the middle of a line
+            assertEquals("a\n|", enter("a", 1, 1));
+            assertEquals("\n|    a", enter("    a", 0, 0)); // before the indent: nothing is added to it
+            assertEquals("  a\n  |d", enter("  a b\n c d", 3, 9)); // a selection is replaced
+        });
+    }
+
+    @Test
     void shiftTabOutdentsBySpacesOrATab() throws Exception {
         Fx.run(() -> {
             String sql = "        select a,\n  b\n\tfrom t\nc";

@@ -1,6 +1,7 @@
 package com.dbadmin.ui;
 
 import com.dbadmin.model.ConnectionConfig;
+import com.dbadmin.service.AutoSaves;
 import javafx.collections.FXCollections;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -49,6 +50,8 @@ class SaveScriptDialog extends Dialog<SaveScriptDialog.Target> {
     }
 
     private final Path homeDir;
+    /** Its folder is not offered: scripts there are deleted by age. */
+    private final AutoSaves autoSaves;
     /** Script path -> id of the connection it was saved for. */
     private final Map<Path, String> bindings;
     private final ListView<ConnectionConfig> connectionList = new ListView<>();
@@ -68,14 +71,17 @@ class SaveScriptDialog extends Dialog<SaveScriptDialog.Target> {
      * @param existingName the script's current file name (Save As), or null to suggest one
      * @param bindings     script path -> id of the connection it was saved for
      */
-    SaveScriptDialog(Window owner, Path homeDir, Path startDir, List<ConnectionConfig> connections,
+    SaveScriptDialog(Window owner, Path homeDir, Path startDir, AutoSaves autoSaves,
+                     List<ConnectionConfig> connections,
                      Map<Path, String> bindings, ConnectionConfig initial, String existingName,
                      BiFunction<ConnectionConfig, Path, String> suggestName) {
         this.homeDir = homeDir;
+        this.autoSaves = autoSaves;
         this.bindings = new HashMap<>();
         Map<String, Integer> scriptCounts = new HashMap<>();
         bindings.forEach((path, id) -> {
             Path p = path.toAbsolutePath().normalize();
+            if (autoSaves.contains(p)) return;
             this.bindings.put(p, id);
             if (Files.isRegularFile(p)) scriptCounts.merge(id, 1, Integer::sum);
         });
@@ -217,7 +223,7 @@ class SaveScriptDialog extends Dialog<SaveScriptDialog.Target> {
                 : "No scripts for " + c.getName() + " in this folder."));
         try (Stream<Path> list = Files.list(dir)) {
             List<Path> items = list
-                    .filter(p -> !p.getFileName().toString().startsWith("."))
+                    .filter(p -> !p.getFileName().toString().startsWith(".") && !autoSaves.contains(p))
                     .filter(p -> Files.isDirectory(p) || p.getFileName().toString().toLowerCase().endsWith(".sql")
                             && c != null && c.getId().equals(bindings.get(p.toAbsolutePath().normalize())))
                     .sorted(Comparator.comparing((Path p) -> !Files.isDirectory(p))
@@ -269,6 +275,10 @@ class SaveScriptDialog extends Dialog<SaveScriptDialog.Target> {
         }
         if (!name.toLowerCase().endsWith(".sql")) name += ".sql";
         Path file = dir.resolve(name);
+        if (autoSaves.contains(file)) {
+            message.setText("That folder is for auto-saved scripts. Choose another one.");
+            return null;
+        }
         if (Files.isDirectory(file)) {
             message.setText(name + " is a folder.");
             return null;

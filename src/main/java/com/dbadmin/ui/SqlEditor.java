@@ -101,16 +101,22 @@ class SqlEditor extends VBox {
                 onRun.run();
             }
         });
-        // after completionKeys, so Tab still accepts a shown suggestion
+        // after completionKeys, so Enter and Tab still accept a shown suggestion
+        area.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() != KeyCode.ENTER || e.isConsumed() || e.isShortcutDown() || e.isAltDown()) return;
+            e.consume();
+            newLine();
+        });
         area.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
             if (e.getCode() != KeyCode.TAB || e.isConsumed() || popup.isShowing()
                     || e.isShortcutDown() || e.isAltDown()) return;
             if (e.isShiftDown()) {
                 e.consume();
                 shiftLines(true);
-            } else if (area.getSelection().getLength() > 0) {
+            } else {
                 e.consume();
-                shiftLines(false);
+                if (area.getSelection().getLength() > 0) shiftLines(false);
+                else area.insertText(area.getCaretPosition(), INDENT); // spaces, as wide everywhere the script is opened
             }
         });
         addEventFilter(KeyEvent.KEY_PRESSED, e -> {
@@ -164,6 +170,17 @@ class SqlEditor extends VBox {
             scroll.setPrefHeight(height);
             onSized.run();
         });
+    }
+
+    /** Enter: a new line, in place of any selected text, that starts with the spaces and tabs the line before it does. */
+    private void newLine() {
+        int at = area.getSelection().getStart();
+        String text = area.getText();
+        int lineStart = text.lastIndexOf('\n', at - 1) + 1;
+        int end = lineStart;
+        while (end < at && (text.charAt(end) == ' ' || text.charAt(end) == '\t')) end++;
+        area.replaceSelection("\n" + text.substring(lineStart, end));
+        area.requestFollowCaret();
     }
 
     /** Opening brackets and quotes, and what closes them, for {@link #wrapSelection}. */
