@@ -20,6 +20,7 @@ import org.fxmisc.richtext.LineNumberFactory;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
 import org.fxmisc.richtext.model.TwoDimensional;
+import org.reactfx.EventStreams;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -51,6 +52,7 @@ class SqlEditor extends VBox {
     private int errorStart = -1;
     private int errorEnd;
     private boolean errorLineShown;
+    private boolean sameTextShown;
     /** Connections that failed to open while typing; only Ctrl+Space retries them. */
     private final Set<String> autoConnectFailed = new HashSet<>();
 
@@ -70,6 +72,12 @@ class SqlEditor extends VBox {
         area.multiPlainChanges()
                 .successionEnds(Duration.ofMillis(150))
                 .subscribe(ignore -> rehighlight());
+        // the other places with the selected text, once the selection settles (not at every step of a drag)
+        EventStreams.changesOf(area.selectionProperty())
+                .successionEnds(Duration.ofMillis(100))
+                .subscribe(ignore -> {
+                    if (sameTextShown || !sameAsSelection().isEmpty()) rehighlight();
+                });
         area.addEventFilter(KeyEvent.KEY_PRESSED, this::completionKeys);
         area.plainTextChanges().subscribe(change -> {
             errorStart = -1; // the text is no longer what failed; unmarked by the re-highlight above
@@ -536,29 +544,67 @@ class SqlEditor extends VBox {
     void rehighlight() {
         ConnectionConfig c = connection.get();
         StyleSpans<Collection<String>> spans = SqlHighlighter.highlight(area.getText(), c == null ? null : c.getType());
+        // each on top of the syntax colors
+        List<int[]> same = sameAsSelection();
+        if (!same.isEmpty()) spans = spans.overlay(marks(same, "same-text"), SqlEditor::both);
+        sameTextShown = !same.isEmpty();
         List<int[]> found = findBar.matchRanges();
-        if (!found.isEmpty()) {
-            // add "search-match" on top of the syntax colors
-            StyleSpansBuilder<Collection<String>> marks = new StyleSpansBuilder<>();
-            int last = 0;
-            for (int[] m : found) {
-                marks.add(List.of(), m[0] - last);
-                marks.add(List.of("search-match"), m[1] - m[0]);
-                last = m[1];
-            }
-            marks.add(List.of(), area.getLength() - last);
-            spans = spans.overlay(marks.create(), SqlEditor::both);
-        }
+        if (!found.isEmpty()) spans = spans.overlay(marks(found, "search-match"), SqlEditor::both);
         if (errorStart >= 0) {
-            StyleSpans<Collection<String>> mark = new StyleSpansBuilder<Collection<String>>()
-                    .add(List.of(), errorStart)
-                    .add(List.of("error-mark"), errorEnd - errorStart)
-                    .add(List.of(), area.getLength() - errorEnd)
-                    .create();
-            spans = spans.overlay(mark, SqlEditor::both);
+            spans = spans.overlay(marks(List.of(new int[] {errorStart, errorEnd}), "error-mark"), SqlEditor::both);
         }
         area.setStyleSpans(0, spans);
         markErrorLine();
+    }
+
+    /** {@code style} on the ranges ([start, end), in order), nothing elsewhere. */
+    private StyleSpans<Collection<String>> marks(List<int[]> ranges, String style) {
+        StyleSpansBuilder<Collection<String>> marks = new StyleSpansBuilder<>();
+        int last = 0;
+        for (int[] r : ranges) {
+            marks.add(List.of(), r[0] - last);
+            marks.add(List.of(style), r[1] - r[0]);
+            last = r[1];
+        }
+        return marks.add(List.of(), area.getLength() - last).create();
+    }
+
+    private List<int[]> sameAsSelection() {
+        return sameText(area.getText(), area.getSelection().getStart(), area.getSelection().getEnd());
+    }
+
+    /**
+     * The other places, [start, end), with the text selected at {@code from..to}, upper or lower case. A selected
+     * whole word is only found as a whole word (the alias "a" not inside "name"); part of a word is found anywhere,
+     * from two characters on. Nothing for a selection over several lines or without a letter or digit.
+     */
+    static List<int[]> sameText(String text, int from, int to) {
+        int length = to - from;
+        if (length <= 0 || length > 200) return List.of();
+        String selected = text.substring(from, to);
+        if (selected.indexOf('\n') >= 0 || selected.chars().noneMatch(Character::isLetterOrDigit)) return List.of();
+        boolean whole = wholeWords(text, from, to);
+        if (!whole && length < 2) return List.of();
+        List<int[]> same = new ArrayList<>();
+        for (int i = 0; i + length <= text.length(); ) {
+            if (text.regionMatches(true, i, selected, 0, length) && (!whole || wholeWords(text, i, i + length))) {
+                if (i + length <= from || i >= to) same.add(new int[] {i, i + length});
+                i += length;
+            } else {
+                i++;
+            }
+        }
+        return same;
+    }
+
+    /** True if {@code from..to} does not begin or end in the middle of a word. */
+    private static boolean wholeWords(String text, int from, int to) {
+        return !(from > 0 && isWordPart(text.charAt(from - 1)) && isWordPart(text.charAt(from)))
+                && !(to < text.length() && isWordPart(text.charAt(to - 1)) && isWordPart(text.charAt(to)));
+    }
+
+    private static boolean isWordPart(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '$';
     }
 
     private static Collection<String> both(Collection<String> styles, Collection<String> mark) {

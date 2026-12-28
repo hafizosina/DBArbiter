@@ -29,6 +29,7 @@
 .sql-editor .caret { -fx-stroke: #e0e0e0; }
 .sql-editor .selection { -fx-fill: #2a55a0; }
 .sql-editor .error-line { -fx-background-color: #3a2426; }
+.styled-text-area .same-text { -rtfx-background-color: #51447c; }
 .styled-text-area .error-mark { -rtfx-background-color: #7a2e33; -rtfx-underline-color: #ff7b72; -rtfx-underline-width: 2px; }
 .sql-messages .log-error { -fx-fill: #ff7b72; -fx-font-weight: bold; }
 .sql-editor .sql-keyword { -fx-fill: #cf8e6d; }

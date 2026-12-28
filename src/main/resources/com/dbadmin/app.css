@@ -14,6 +14,7 @@
 .sql-editor .caret { -fx-stroke: #212121; }
 .sql-editor .selection { -fx-fill: #7cbcf8; }
 .sql-editor .error-line { -fx-background-color: #fff0f0; }
+.styled-text-area .same-text { -rtfx-background-color: #dccfff; }
 .styled-text-area .error-mark { -rtfx-background-color: #ffc1c1; -rtfx-underline-color: #d32f2f; -rtfx-underline-width: 2px; }
 .sql-messages .log-error { -fx-fill: #c62828; -fx-font-weight: bold; }
 .sql-messages .paragraph-text { -fx-padding: 0 8 0 8; }
